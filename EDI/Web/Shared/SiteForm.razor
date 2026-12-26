@@ -1,25 +1,30 @@
-﻿@using Syncfusion.Blazor.Buttons 
+﻿@using Syncfusion.Blazor.Buttons
+@using Microsoft.AspNetCore.Mvc.Rendering
+@using Microsoft.AspNetCore.Components.Forms
+
 @inject NavigationManager NavigationManager
 @inject ISiteService siteService
 @inject ISharedService sharedService
 @inject IAccountService accountService
-@inject ServiceContext dbContext;
+@inject UserSettings UserSettings;
 
-<EditForm Model="@SiteModel" OnValidSubmit="@HandleValidSubmit" enctype="multipart/form-data" class="form-horizontal">
+@* <EditForm Model="@SiteModel" OnValidSubmit="@HandleValidSubmit" enctype="multipart/form-data" class="form-horizontal"> *@
+<EditForm Model="@SiteModel" OnValidSubmit="OnValidSubmitInternal" enctype="multipart/form-data" class="form-horizontal">
     <div class="card-body">
         <DataAnnotationsValidator />
         <div class="text-danger"><ValidationSummary /></div>
 
         <div class="form-group row">
             <label class="col-md-4 col-form-label" for="SiteNumber">Site Number<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-            <input type="text" @bind-value="SiteModel.SiteNumber" class="col-md-7 form-control" placeholder="Site Number" />
+            <input disabled type="text" @bind-value="SiteModel.SiteNumber" class="col-md-7 form-control" placeholder="Site Number" />
         </div>
 
         <div class="form-group row">
             <label class="col-md-4 col-form-label" for="TestSite">Test Site: </label>
             @*<input type="checkbox" @bind-value="SiteModel.IsTestSite" class="col-md-7 form-control" placeholder="Test Site" />*@
             @*<input type="checkbox" value="@SiteModel.IsTestSite" @onchange="@(e =>CheckTestSiteChange(e))" class="col-md-7 form-control" />*@
-            <SfCheckBox ID="TestSite" CssClass="handle-text" @bind-Checked="@SiteModel.IsTestSite" @onchange="@((ev) => CheckTestSiteChange(ev))" />
+            @* <SfCheckBox ID="TestSite" CssClass="handle-text" @bind-Checked="@SiteModel.IsTestSite" @onchange="@((ev) => CheckTestSiteChange(ev))" /> *@
+            <SfCheckBox ID="TestSite" CssClass="handle-text" @bind-Checked="@SiteModel.IsTestSite" />
         </div>
 
         <div class="form-group row">
@@ -31,10 +36,10 @@
             <label class="col-md-4 col-form-label" for="Description">Description: </label>
             <textarea class="col-md-7 col-form-label" rows="8" @bind="SiteModel.Description" />
         </div>
-
+        
         <div class="form-group row">
             <label class="col-md-4 col-form-label" for="Coordinate">Coordinator: </label>
-            <select class="col-md-7" value="@coordinateid" @onchange="@(e =>CoordinateChange(e))">
+            @* <select class="col-md-7" value="@coordinateid" @onchange="@(e =>CoordinateChange(e))">
                 @if (Coordinates != null)
                 {
                     @foreach (var option in Coordinates)
@@ -42,12 +47,20 @@
                         <option value="@option.Value">@option.Text</option>
                     }
                 }
-            </select>
-        </div>
+            </select> *@
+            
+            <select class="col-md-7" @bind="SiteModel.CoordinatorId">
+                @foreach (var option in Coordinates ?? Enumerable.Empty<SelectListItem>())
+                {
+                    <option value="@option.Value">@option.Text</option>
+                }
+            </select>   
 
+        </div>
+     
         <div class="form-group row">
             <label class="col-md-4 col-form-label" for="Year">Year<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-            <select class="col-md-7" value="@yearid" @onchange="@(e =>YearChange(e))">
+            @* <select class="col-md-7" value="@yearid" @onchange="@(e =>YearChange(e))">
                 @if (Years != null)
                 {
                     @foreach (var option in Years)
@@ -55,7 +68,15 @@
                         <option value="@option.Value">@option.Text</option>
                     }
                 }
+            </select> *@
+
+            <select disabled class="col-md-7" @bind="SiteModel.YearId">
+                @foreach (var option in Years ?? Enumerable.Empty<SelectListItem>())
+                {
+                    <option value="@option.Value">@option.Text</option>
+                }
             </select>
+
         </div>
     </div>
     <div class="card-footer">
@@ -71,61 +92,66 @@
     [Parameter]
     public EventCallback HandleValidSubmit { get; set; }
 
-    public IEnumerable<SelectListItem> Coordinates { get; set; }
+    public IEnumerable<SelectListItem> Coordinates { get; set; } = Array.Empty<SelectListItem>();
+    public IEnumerable<SelectListItem> Years { get; set; } = Array.Empty<SelectListItem>();
 
-    public string coordinateid { get; set; }
+    
 
-    public IEnumerable<SelectListItem> Years { get; set; }
-
-    public string yearid { get; set; }
-
-    protected override async Task OnInitializedAsync()
+    private async Task OnValidSubmitInternal(EditContext _)
     {
-        Coordinates = await sharedService.GetCoordinators();
-        coordinateid = SiteModel.CoordinatorId.ToString();
+        await HandleValidSubmit.InvokeAsync();
+    }
 
+
+    private bool _lookupsLoaded;    
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_lookupsLoaded)
+            return;
+
+        Coordinates = await sharedService.GetCoordinators();
         Years = await sharedService.GetYears();
 
-        if (SiteModel.YearId == 0 && Years.Count() == 2)
-        {
-            SiteModel.YearId = int.Parse(Years.Where(t => !string.IsNullOrEmpty(t.Value)).First().Value);
-        }
-        yearid = SiteModel.YearId.HasValue ? SiteModel.YearId.ToString() : string.Empty;
+        _lookupsLoaded = true;
     }
 
-    private void CoordinateChange(ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
 
-        SiteModel.CoordinatorId = 0;
 
-        if (int.TryParse(selectedString, out int newcoordinatorid))
-        {
-            SiteModel.CoordinatorId = newcoordinatorid;
-        }
-    }
 
-    private void YearChange(ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
+    // private void CoordinateChange(ChangeEventArgs e)
+    // {
+    //     string selectedString = e.Value.ToString();
 
-        SiteModel.YearId = 0;
+    //     SiteModel.CoordinatorId = 0;
 
-        if (int.TryParse(selectedString, out int newyearid))
-        {
-            SiteModel.YearId = newyearid;
-        }
-    }    
+    //     if (int.TryParse(selectedString, out int newcoordinatorid))
+    //     {
+    //         SiteModel.CoordinatorId = newcoordinatorid;
+    //     }
+    // }
 
-    private void CheckTestSiteChange(ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
+    // private void YearChange(ChangeEventArgs e)
+    // {
+    //     string selectedString = e.Value.ToString();
 
-        SiteModel.IsTestSite = false;
+    //     SiteModel.YearId = 0;
 
-        if (bool.TryParse(selectedString, out bool value))
-        {
-            SiteModel.IsTestSite = value;
-        }
-    }
+    //     if (int.TryParse(selectedString, out int newyearid))
+    //     {
+    //         SiteModel.YearId = newyearid;
+    //     }
+    // }    
+
+    // private void CheckTestSiteChange(ChangeEventArgs e)
+    // {
+    //     string selectedString = e.Value.ToString();
+
+    //     SiteModel.IsTestSite = false;
+
+    //     if (bool.TryParse(selectedString, out bool value))
+    //     {
+    //         SiteModel.IsTestSite = value;
+    //     }
+    // }
 }

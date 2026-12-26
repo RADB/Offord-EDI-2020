@@ -1,19 +1,23 @@
-﻿@page "/Teachers/index"
+﻿@page "/teachers"
+@page "/teachers/index"
+
 @using EDI.Web.Shared.Modals;
 @using EDI.Web.Data;
 @using Microsoft.AspNetCore.Http;
 @using Microsoft.AspNetCore.Components.Authorization;
+@using Microsoft.EntityFrameworkCore
 @using System.Linq.Dynamic.Core
+@using StackExchange.Profiling
+@using System.Threading
+
 @inject AuthenticationStateProvider AuthenticationStateProvider;
 @inject IToastService toastService;
 @inject ITeacherService teacherService;
 @inject ISharedService sharedService;
 @inject NavigationManager NavigationManager;
 @inject IJSRuntime JsRuntime;
-@inject ServiceContext dbContext;
+@inject IDbContextFactory<ServiceContext> DbFactory
 @inject AppIdentityDbContext identityContext;
-@inject IToastService toastService;
-
 @inject UserSettings UserSettings;
 @inject IMathService mathService;
 
@@ -33,11 +37,12 @@
                 }
                 else
                 {
-                    <SfGrid ID="GridTeacher" @ref="Grid" DataSource="@teachers" AllowPaging="true" AllowSorting="true" AllowFiltering="true" AllowGrouping="true" AllowResizing="true" ShowColumnMenu="true" Toolbar="@(new List<string>() { "Add", "Edit", "Delete", "ExcelExport", "CsvExport", "Search" })" AllowExcelExport="true" AllowPdfExport="true">
+                    <SfGrid ID="GridTeacher" @ref="Grid" DataSource="@teachers" AllowPaging="true" AllowSorting="true" AllowFiltering="false" AllowGrouping="false" AllowResizing="true" ShowColumnMenu="true" Toolbar="@(new List<string>() { "Add", "Edit", "Delete", "ExcelExport", "CsvExport", "Search" })" AllowExcelExport="true" AllowPdfExport="true">
                         <GridEditSettings AllowAdding="true" AllowEditing="@AllowEdit" AllowDeleting="@AllowDelete" ShowDeleteConfirmDialog="false"></GridEditSettings>
                         <GridEvents OnToolbarClick="ToolbarClick" RowSelected="RowSelect" OnRecordDoubleClick="RecordDoubleClickHandler" TValue="TeacherItemViewModel"></GridEvents>
                         <GridFilterSettings Type="Syncfusion.Blazor.Grids.FilterType.Menu"></GridFilterSettings>
                         <GridPageSettings PageSize="20" PageSizes="true"></GridPageSettings>
+                        <GridSelectionSettings Type="SelectionType.Single" Mode="Syncfusion.Blazor.Grids.SelectionMode.Row" />
                         <GridSortSettings>
                             <GridSortColumns>
                                 <GridSortColumn Field="TeacherName" Direction="SortDirection.Ascending"></GridSortColumn>
@@ -115,213 +120,236 @@
 
 @code {
     [CascadingParameter] public IModalService ModalService { get; set; }
-    [Parameter]
-    public int SchoolID { get; set; } = 0;
-    [Parameter]
-    public string Header { get; set; } = "Teacher Management";
-    [Parameter]
-    public bool AllowDelete { get; set; } = true;
-    [Parameter]
-    public bool AllowEdit { get; set; } = true;
+
+    [Parameter] public int SchoolID { get; set; } = 0;
+    [Parameter] public string Header { get; set; } = "Teacher Management";
+    [Parameter] public bool AllowDelete { get; set; } = true;
+    [Parameter] public bool AllowEdit { get; set; } = true;
 
     private string Message { get; set; }
     private string ErrorMessage { get; set; }
 
-    SfGrid<TeacherItemViewModel> Grid;
+    private SfGrid<TeacherItemViewModel> Grid;
+    private List<TeacherItemViewModel> teachers; // null => loading indicator
+    private int rowid;
 
-    IEnumerable<TeacherItemViewModel> teachers;
+    private CancellationTokenSource _cts;
+    private int _lastSchoolId;
 
-    protected override async Task OnInitializedAsync()
-    {       
+    protected override async Task OnParametersSetAsync()
+    {
+        // Auth guard
         if (!UserSettings.IsAuthenticated)
         {
-            NavigationManager.NavigateTo("./login");
+            NavigationManager.NavigateTo("/login");
+            return;
         }
-        else if (!UserSettings.IsAdmin)
+        if (!UserSettings.IsAdmin)
         {
-            NavigationManager.NavigateTo("./dashboard/index");
+            NavigationManager.NavigateTo("/dashboard/index");
+            return;
         }
-        else
+
+        // If embedded, SchoolID might change. Only reload when it changes.
+        if (_lastSchoolId == SchoolID && teachers != null)
+            return;
+
+        _lastSchoolId = SchoolID;
+
+        // cancel any in-flight load
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+
+        teachers = null; // show Loading...
+        rowid = 0;
+
+        try
         {
-            List<Teacher> allteachers;
-            string predicate; 
-
-            if (SchoolID > 0)            
-                predicate = "p => p.SchoolId == " + SchoolID +" && p.YearId ==" +  UserSettings.YearId;
-            //allteachers = await Task.FromResult(dbContext.Teachers.Where(p => p.SchoolId == SchoolID && p.YearId == UserSettings.YearId).OrderBy(p => p.TeacherNumber).ToList());            
-            else
-                predicate = "p => p.YearId == " + UserSettings.YearId;
-
-            allteachers = dbContext.Teachers.Where(predicate)
-                            .Include(t => t.School)
-                            .Include(c => c.Children)
-                            .Include(t => t.Year)
-                            .Include(ts => ts.TeacherStatus)
-                            .OrderBy(p => p.TeacherNumber).ToList();
-
-            //allchildren = dbContext.Children.Where(predicate)
-            //        .Include(c => c.Teacher)
-            //         .ThenInclude(t => t.School)
-            //         .ThenInclude(ts => ts.Province)
-            //        .Include(t => t.Year)
-            //        .Include(g => g.Gender)
-            //        .Include(cs => cs.ChildStatus)
-            //        .ToList();
-            //allteachers = await Task.FromResult(dbContext.Teachers.Where(predicate).OrderBy(p => p.TeacherNumber).ToList());
-
-            List<TeacherItemViewModel> sivm = new List<TeacherItemViewModel>();
-
-            foreach (var teacher in allteachers)
-            {
-                var ateacher = new TeacherItemViewModel();
-
-                ateacher.Id = teacher.Id;
-                ateacher.TeacherName = teacher.TeacherName;
-                ateacher.TeacherNumber = teacher.TeacherNumber;
-                ateacher.Email = teacher.Email;
-                ateacher.PhoneNumber = teacher.PhoneNumber;
-                ateacher.YearId = teacher.YearId;
-                //ateacher.Children = dbContext.Children.Where(p => p.TeacherId == teacher.Id).Count();
-                ateacher.Children = teacher.Children.Count();
-                //var year = dbContext.Years.Where(p => p.Id == teacher.YearId).FirstOrDefault();
-                //ateacher.Ediyear = year.Ediyear;
-                ateacher.Ediyear = teacher.Year.Ediyear;
-
-                ateacher.SchoolId = teacher.SchoolId;
-                //var school = dbContext.Schools.Where(p => p.Id == teacher.SchoolId).FirstOrDefault();
-                //ateacher.SchoolName = school.SchoolName;
-                ateacher.SchoolName = teacher.School.SchoolName;
-                //ateacher.SchoolNumber = school.SchoolNumber;
-                ateacher.SchoolNumber = teacher.School.SchoolNumber;
-
-                ateacher.TeacherStatusId = teacher.TeacherStatusId;
-                //var teacherstatus = dbContext.TeacherStatuses.Where(p => p.Id == teacher.TeacherStatusId).FirstOrDefault();
-                //ateacher.TeacherStatus = teacherstatus.English;
-                ateacher.TeacherStatus = teacher.TeacherStatus.English;
-
-                ateacher.Progress = teacher.PercentComplete;
-                //var totalcompleted = teacherService.GetCompletedQuestions(teacher.Id);
-                //var totalrequired = teacherService.GetRequiredQuestions(teacher.Id);
-
-                //ateacher.Progress = 0;
-
-                //if (totalrequired > 0)
-                //    ateacher.Progress = mathService.GetPercent(totalcompleted, totalrequired);
-
-                sivm.Add(ateacher);
-            }
-
-            this.rowid = 0;
-            teachers = sivm;
+            await LoadTeachersAsync(_cts.Token);
         }
+        catch (OperationCanceledException)
+        {
+            // expected during fast navigation
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            toastService.ShowError($"Failed to load teachers: {ex.Message}");
+        }
+
+        await InvokeAsync(StateHasChanged);
     }
 
-    private int rowid { get; set; }
+    private async Task LoadTeachersAsync(CancellationToken ct)
+    {
+        using (MiniProfiler.Current.Step("Teachers: LoadTeachers (DbFactory)"))
+        {
+            var yearId = UserSettings.YearId;
+
+            await using var ctx = await DbFactory.CreateDbContextAsync();
+
+            var query = ctx.Teachers
+                .AsNoTracking()
+                .Where(t => t.YearId == yearId);
+
+            if (SchoolID > 0)
+                query = query.Where(t => t.SchoolId == SchoolID);
+
+            teachers = await query
+                .OrderBy(t => t.TeacherNumber)
+                .Select(t => new TeacherItemViewModel
+                    {
+                        Id = t.Id,
+                        TeacherName = t.TeacherName,
+                        TeacherNumber = t.TeacherNumber,
+                        Email = t.Email,
+                        PhoneNumber = t.PhoneNumber,
+
+                        YearId = t.YearId,
+                        Ediyear = t.Year.Ediyear,
+
+                        SchoolId = t.SchoolId,
+                        SchoolName = t.School.SchoolName,
+                        SchoolNumber = t.School.SchoolNumber,
+
+                        TeacherStatusId = t.TeacherStatusId,
+                        TeacherStatus = t.TeacherStatus.English,
+
+                        Progress = t.PercentComplete,
+                        Children = t.Children.Count()
+                    })
+                .ToListAsync(ct);
+        }
+    }
 
     private void RowSelect(RowSelectEventArgs<TeacherItemViewModel> args)
     {
         rowid = args.Data.Id;
     }
 
-    public async void ToolbarClick(Syncfusion.Blazor.Navigations.ClickEventArgs args)
+    // async Task (not async void)
+    public async Task ToolbarClick(Syncfusion.Blazor.Navigations.ClickEventArgs args)
     {
-        if (args.Item.Id == "GridTeacher_pdfexport")
+        try
         {
-            await this.Grid.ExportToPdfAsync();
-        }
-        if (args.Item.Id == "GridTeacher_excelexport")
-        {
-            await this.Grid.ExportToExcelAsync();
-        }
-        if (args.Item.Id == "GridTeacher_csvexport")
-        {
-            await this.Grid.ExportToCsvAsync();
-        }
-        if (args.Item.Id == "GridTeacher_add")
-        {
-            NavigationManager.NavigateTo("./teachers/new/" + SchoolID);
-            //NewInvoice();
-        }
-        if (args.Item.Id == "GridTeacher_edit")
-        {
-            NavigationManager.NavigateTo("./teachers/edit/" + this.rowid);
-        }
-        if (args.Item.Id == "GridTeacher_delete")
-        {
-            var modal = ModalService.Show<ConfirmDelete>("Confirm Delete");
-            var result = await modal.Result;
-            ConfirmDeleteModalClosed(result);
-        }
-    }
-
-    async void ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
-    {
-        if (!modalResult.Cancelled)
-        {
-            await teacherService.DeleteTeacherAsync(this.rowid);
-
-            var tmp = new List<TeacherItemViewModel>();
-            foreach (var item in teachers)
+            if (args.Item.Id == "GridTeacher_pdfexport")
+                await Grid.ExportToPdfAsync();
+            else if (args.Item.Id == "GridTeacher_excelexport")
+                await Grid.ExportToExcelAsync();
+            else if (args.Item.Id == "GridTeacher_csvexport")
+                await Grid.ExportToCsvAsync();
+            else if (args.Item.Id == "GridTeacher_add")
+                NavigationManager.NavigateTo($"/teachers/new/{SchoolID}");
+            else if (args.Item.Id == "GridTeacher_edit")
             {
-                if (item.Id != rowid)
-                    tmp.Add(item);
+                if (rowid <= 0)
+                {
+                    toastService.ShowError("Please select a teacher to edit.");
+                    return;
+                }                
+                NavigationManager.NavigateTo($"/teachers/edit/{rowid}");
             }
-            this.teachers = tmp;
-            this.rowid = 0;
+            else if (args.Item.Id == "GridTeacher_delete")
+            {
+                if (rowid <= 0)
+                {
+                    toastService.ShowError("Please select a teacher to delete.");
+                    return;
+                }
 
-            //this.Grid.Refresh();
-            StateHasChanged();
+                var modal = ModalService.Show<ConfirmDelete>("Confirm Delete");
+                var result = await modal.Result;
+                await ConfirmDeleteModalClosed(result);
+            }
         }
-
-        //*Modal.OnClose -= ConfirmDeleteModalClosed;
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Toolbar action failed: {ex.Message}");
+        }
     }
 
-    private void RecordDoubleClickHandler(RecordDoubleClickEventArgs<TeacherItemViewModel> args)
+    private async Task ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
     {
-        // need to forceload 2021-12-14    
-        NavigationManager.NavigateTo("./teachers/edit/" + this.rowid, true);
+        if (modalResult.Cancelled)
+            return;
+
+        try
+        {
+            await teacherService.DeleteTeacherAsync(rowid);
+
+            teachers = teachers.Where(t => t.Id != rowid).ToList();
+            rowid = 0;
+
+            toastService.ShowSuccess("Teacher deleted successfully.");
+
+            if (Grid != null)
+                await Grid.Refresh();
+
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Delete failed: {ex.Message}");
+        }
+    }
+
+    // Use args.RowData.Id (never rely on rowid)
+    private Task RecordDoubleClickHandler(RecordDoubleClickEventArgs<TeacherItemViewModel> args)
+    {
+        try
+        {
+            var id = args?.RowData?.Id ?? 0;
+            if (id <= 0)
+            {
+                toastService.ShowError("Please select a teacher.");
+                return Task.CompletedTask;
+            }
+
+            // You previously used forceLoad:true; only keep if you truly need full reload.
+            NavigationManager.NavigateTo($"/teachers/edit/{id}");
+            return Task.CompletedTask;
+        }
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Open failed: {ex.Message}");
+            return Task.CompletedTask;
+        }
     }
 
     private void GotoQuestionnaire(int id)
     {
-        // need to forceload 2021-12-14    
-        NavigationManager.NavigateTo("./TeacherProfile/Index/" + id, true);
+        NavigationManager.NavigateTo($"/TeacherProfile/Index/{id}", true);
     }
 
-    private string Translate(string word)
-    {
-        return sharedService.GetTranslate(word);
-    }
+    private string Translate(string word) => sharedService.GetTranslate(word);
 
-    private async void ResetPassword(int id)
+    // async Task (not async void)
+    private async Task ResetPassword(int id)
     {
         await sharedService.ResetPassword(id);
         toastService.ShowSuccess("Password reset successfully.");
-
-        StateHasChanged();
+        await InvokeAsync(StateHasChanged);
     }
 
-    private async void Unlock(int id)
+    // async Task (not async void) + no shared dbContext query here
+    private async Task Unlock(int id)
     {
         await teacherService.UnlockTeacherAsync(id);
-
         toastService.ShowSuccess("Teacher unlocked successfully.");
 
-        var tmp = new List<TeacherItemViewModel>();
-        foreach (var item in teachers)
+        // Update UI locally without hitting EF again (avoids concurrency)
+        var item = teachers?.FirstOrDefault(t => t.Id == id);
+        if (item != null)
         {
-            if (item.Id == id)
-            {
-                var teacherstatus = dbContext.TeacherStatuses.Where(p => p.English == "In Progress").FirstOrDefault();
-                item.TeacherStatusId = teacherstatus.Id;
-                item.TeacherStatus = "In Progress";
-            }
-            tmp.Add(item);
+            item.TeacherStatus = "In Progress";
+            // If you know the status id constant, set it too:
+            // item.TeacherStatusId = (int)Enumerations.TeacherStatus.InProgress;
         }
-        this.teachers = tmp;
-        this.rowid = 0;
 
-        this.Grid.Refresh();
-        StateHasChanged();
+        if (Grid != null)
+            await Grid.Refresh();
+
+        await InvokeAsync(StateHasChanged);
     }
 }

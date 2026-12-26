@@ -7,7 +7,8 @@
 @using Syncfusion.Blazor.Buttons
 @using Syncfusion.Blazor.RichTextEditor
 
-<EditForm Model="@FaqModel" OnValidSubmit="@HandleValidSubmit" enctype="multipart/form-data" class="form-horizontal">
+@* <EditForm Model="@FaqModel" OnValidSubmit="@HandleValidSubmit" enctype="multipart/form-data" class="form-horizontal"> *@
+<EditForm Model="@FaqModel" OnValidSubmit="OnValidSubmitInternal" enctype="multipart/form-data" class="form-horizontal">
     <div class="card-body">
         <DataAnnotationsValidator />
         <div class="text-danger"><ValidationSummary /></div>
@@ -55,8 +56,11 @@
     [Parameter]
     public EventCallback HandleValidSubmit { get; set; }
 
-    public ProvincesYears provinces = new ProvincesYears();
+    // public ProvincesYears provinces = new ProvincesYears();
     private BaseModelProvince ProvinceConfigModel { get; set; } = new BaseModelProvince();
+
+    public ProvincesYears? provinces;
+    public RichTextEditor? rte;
 
     //Begin RichTextEditorToolbar
     SfRichTextEditor RteObj;
@@ -71,7 +75,7 @@
         "SourceCode", "|", "Undo", "Redo"
     };
 
-    public RichTextEditor rte = new RichTextEditor();
+    // public RichTextEditor rte = new RichTextEditor();
     // End RichText Editor
 
     public IEnumerable<SelectListItem> Coordinates { get; set; }
@@ -83,6 +87,11 @@
     public bool iscoordinator { get; set; }
 
     public bool isteacher { get; set; }
+
+    private async Task OnValidSubmitInternal(EditContext _)
+    {
+        await HandleValidSubmit.InvokeAsync();
+    }
 
     protected override async Task OnInitializedAsync()
     {

@@ -98,7 +98,7 @@
                     @StatusMessage  <a href="@filePath">@filePath</a>
                     <br />
                 </div>
-                <SfGrid ID="GridReport" @ref="Grid" Columns="@GridColumns" DataSource="@GridReportData" GridLines="GridLine.Both" AllowPaging="true" AllowSorting="true" AllowFiltering="true" AllowGrouping="false" AllowResizing="true" ShowColumnMenu="true" Toolbar="@(new List<string>() {"ExcelExport", "Search" })" AllowExcelExport="true" AllowPdfExport="false">
+                <SfGrid ID="GridReport" @ref="Grid" Columns="@GridColumns" DataSource="@GridReportData" GridLines="GridLine.Both" AllowPaging="true" AllowSorting="true" AllowFiltering="false" AllowGrouping="false" AllowResizing="true" ShowColumnMenu="true" Toolbar="@(new List<string>() {"ExcelExport", "Search" })" AllowExcelExport="true" AllowPdfExport="false">
                     <GridEvents OnToolbarClick="ExcelExport" TValue="ExpandoObject"></GridEvents>
                     <GridPageSettings PageSize="20" PageSizes="true"></GridPageSettings>
                     <GridEditSettings AllowAdding="false" AllowEditing="false" AllowDeleting="false"></GridEditSettings>

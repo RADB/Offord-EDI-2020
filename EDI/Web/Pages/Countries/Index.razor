@@ -32,7 +32,7 @@
                 }
                 else
                 {
-                <SfGrid ID="GridCountry" @ref="Grid" DataSource="@countrys" AllowPaging="true" AllowSorting="true" AllowFiltering="true" AllowGrouping="true" AllowResizing="true" ShowColumnMenu="true" Toolbar="Toolbaritems" AllowExcelExport="true" AllowPdfExport="true">
+                <SfGrid ID="GridCountry" @ref="Grid" DataSource="@countrys" AllowPaging="true" AllowSorting="true" AllowFiltering="false" AllowGrouping="false" AllowResizing="true" ShowColumnMenu="true" Toolbar="Toolbaritems" AllowExcelExport="true" AllowPdfExport="true">
                     <GridEditSettings AllowAdding="true" AllowEditing="true" AllowDeleting="true" ShowDeleteConfirmDialog="false"></GridEditSettings>
                     <GridEvents OnToolbarClick="ToolbarClick" RowSelected="RowSelect" OnRecordDoubleClick="RecordDoubleClickHandler" TValue="CountryItemViewModel"></GridEvents>
                     <GridFilterSettings Type="Syncfusion.Blazor.Grids.FilterType.Menu"></GridFilterSettings>

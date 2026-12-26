@@ -49,6 +49,16 @@ using System.Linq.Dynamic.Core;
 using System.Net.Http;
 using System.Net.Mime;
 using System.Text;
+using System.Security.Claims;
+
+
+// miniProfiler additions 2026-03-06
+using System.Security.Claims;
+using StackExchange.Profiling;
+using StackExchange.Profiling.Storage;
+using Microsoft.Extensions.Caching.Memory;
+using static Humanizer.In;
+using NPOI.OpenXmlFormats.Wordprocessing;
 
 namespace EDI.Web
 {
@@ -66,8 +76,20 @@ namespace EDI.Web
             //ConfigureInMemoryDatabases(services);
 
             // use real database
-            services.AddDbContext<ServiceContext>(c =>
-             c.UseSqlServer(Configuration.GetConnectionString("ServiceConnection")), ServiceLifetime.Transient);
+            //services.AddDbContext<ServiceContext>(c =>
+            //c.UseSqlServer(Configuration.GetConnectionString("ServiceConnection")), ServiceLifetime.Transient);
+
+            services.AddDbContext<ServiceContext>(
+                options => options.UseSqlServer(Configuration.GetConnectionString("ServiceConnection")),
+                contextLifetime: ServiceLifetime.Scoped,
+                optionsLifetime: ServiceLifetime.Singleton);
+
+
+            // DBContextFactory
+            services.AddDbContextFactory<ServiceContext>(options =>
+            {
+                options.UseSqlServer(Configuration.GetConnectionString("ServiceConnection"));
+            });
 
             // Add Identity DbContext
             services.AddDbContext<AppIdentityDbContext>(options =>
@@ -126,6 +148,81 @@ namespace EDI.Web
 
             // Added
             services.AddMemoryCache();
+            
+            // miniProfiler additions 2026-03-06
+            // MiniProfiler (Blazor Server + EF Core) - restricted to Andrew only
+            services.AddMiniProfiler(options =>
+                {
+
+                    var allowedEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        "andrew.renner@phri.ca",
+                        "AlgomaDSB@email.com"
+                    };
+
+                    bool IsAllowed(HttpRequest request)
+                    {
+                        var user = request.HttpContext.User;
+                        if (user?.Identity?.IsAuthenticated != true)
+                            return false;
+
+
+                        // Your / whoami confirms ClaimTypes.Email exists and equals your email
+                        var email = user.FindFirstValue(ClaimTypes.Email) ?? user.Identity?.Name;
+
+                        return !string.IsNullOrWhiteSpace(email) && allowedEmails.Contains(email);                        
+                    }
+
+                    // Controls who can view a single profiling result
+                    options.ResultsAuthorize = request => IsAllowed(request);
+
+                    // Controls who can view the list of results
+                    options.ResultsListAuthorize = request => IsAllowed(request);
+
+                    // (Optional but common) set route
+                    options.RouteBasePath = "/mini-profiler-resources";
+
+                    // Explicitly create an IMemoryCache and pass it to MemoryCacheStorage
+                    var cache = new MemoryCache(new MemoryCacheOptions());
+                    options.Storage = new MemoryCacheStorage(cache, TimeSpan.FromMinutes(60));
+
+                    // what to profile
+                    options.ShouldProfile = request =>
+                    {
+                        var path = request.Path.Value ?? "";
+
+                        // Ignore common static/framework noise
+                        //if (path.StartsWith("/_blazor", StringComparison.OrdinalIgnoreCase)) return true;
+                        //if (path.StartsWith("/_content/", StringComparison.OrdinalIgnoreCase)) return false;
+                        //if (path.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase)) return false;
+                        if (path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)) return false;
+                        if (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) return false;
+                        if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return false;
+                        if (path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) return false;
+
+                        var env = request.HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>();
+                        return env.IsDevelopment() && IsAllowed(request);
+                    };
+
+                    /*
+                    {
+                        var path = request.Path.Value ?? "";
+
+                        // Ignore common static/framework noise
+                        if (path.StartsWith("/_blazor", StringComparison.OrdinalIgnoreCase)) return true;
+                        if (path.StartsWith("/_content/", StringComparison.OrdinalIgnoreCase)) return false;
+                        if (path.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase)) return false;
+                        if (path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)) return false;
+                        if (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) return false;
+                        if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return false;
+                        if (path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) return false;
+
+                        // Keep the useful stuff
+                        return true;
+                    };
+                    */
+                })
+                .AddEntityFramework(); // EF Core query profiling
 
             services.AddRazorPages();
             //services.AddRazorPages()
@@ -145,9 +242,14 @@ namespace EDI.Web
             // changed to Add method
             //services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
             services.AddHttpContextAccessor();
-      
+
             /* Blazor Services */
-            services.AddServerSideBlazor();
+            services.AddServerSideBlazor()
+                .AddCircuitOptions(options =>
+                {
+                    options.DetailedErrors = true;
+                });
+
             //2021 Added 
             services.AddScoped<AuthenticationStateProvider, RevalidatingIdentityAuthenticationStateProvider<EDIApplicationUser>>();
             services.AddBlazoredSessionStorage();
@@ -210,22 +312,64 @@ namespace EDI.Web
 
             //app.UseBlazorFrameworkFiles(); // webassembly
             app.UseStaticFiles();
+
             app.UseRouting();
-            
+
+            using (var scope = app.ApplicationServices.CreateScope())
+            {
+                var currentYearService = scope.ServiceProvider.GetRequiredService<ICurrentYearService>();
+                // Warm the cache
+                currentYearService.GetCurrentYearIdAsync().GetAwaiter().GetResult();
+            }
+
             //2021
             //app.UseCookiePolicy();
             app.UseAuthentication();            
             app.UseAuthorization();
             //app.UseSession();
-                        
+            
+            //2026-03-06 after auth but before endpoints only in dev
+            if (env.IsDevelopment())
+            {
+                app.UseMiniProfiler();
+            }
+            
+
+            // DEV-ONLY: add this endpoint here
+            app.UseEndpoints(endpoints =>
+            {
+                // DEV-ONLY whoami endpoint
+                if (env.IsDevelopment())
+                {
+                    endpoints.MapGet("/whoami", async context =>
+                    {
+                        var user = context.User;
+
+                        var payload = new
+                        {
+                            IsAuthenticated = user.Identity?.IsAuthenticated,
+                            Name = user.Identity?.Name,
+                            NameIdentifier = user.FindFirstValue(ClaimTypes.NameIdentifier),
+                            EmailClaim = user.FindFirstValue(ClaimTypes.Email),
+                            Email = user.FindFirstValue("email"),
+                            Claims = user.Claims.Select(c => new { c.Type, c.Value })
+                        };
+
+                        context.Response.ContentType = "application/json";
+                        await context.Response.WriteAsJsonAsync(payload);
+                    })
+                    .RequireAuthorization(); // must be logged in
+                }
+            });
+
             app.UseEndpoints(endpoints =>
             {
                 endpoints.MapControllers();
                 endpoints.MapBlazorHub();
                 endpoints.MapFallbackToPage("/_Host");
             });
-
         }
+        
         private static void ConfigureApplicationServices(IServiceCollection services)
         {
             services.AddScoped<IAccountService, AccountService>();
@@ -254,6 +398,7 @@ namespace EDI.Web
             services.AddScoped<EDIAppSettings>();
             // used to store various states
             services.AddScoped<StateContainer>();
+            services.AddScoped<ICurrentYearService, CurrentYearService>();
         }
         private static void ConfigureSession(IServiceCollection services)
         {

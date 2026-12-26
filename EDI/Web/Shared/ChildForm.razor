@@ -2,452 +2,501 @@
 @inject IChildService childService
 @inject ISharedService sharedService
 @inject IAccountService accountService
-@inject ServiceContext dbContext;
+@inject IDbContextFactory<ServiceContext> DbFactory
+@inject UserSettings UserSettings
+@using Syncfusion.Blazor.Calendars
 
-<EditForm Model="@ChildModel" OnValidSubmit="@HandleValidSubmit" enctype="multipart/form-data" class="form-horizontal">
+@using Microsoft.EntityFrameworkCore
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Mvc.Rendering
+
+<EditForm Model="@ChildModel"
+          OnValidSubmit="OnValidSubmitInternal"
+          enctype="multipart/form-data"
+          class="form-horizontal">
+
     <div class="card-body">
         <DataAnnotationsValidator />
-        <div class="text-danger"><ValidationSummary /></div>
-
-        <div class="form-group row">
-            <label class="col-md-4 col-form-label" for="Ediid">@Translate("EDI ID"): </label>
-            <input type="text" @bind-value="ChildModel.Ediid" class="col-md-7 form-control" disabled />
+        <div class="text-danger">
+            <ValidationSummary />
         </div>
 
+        <!-- EDI ID -->
         <div class="form-group row">
-            <label class="col-md-4 col-form-label" for="LocalId">@Translate("Local ID"): </label>
-            <input type="text" @bind-value="ChildModel.LocalId" class="col-md-7 form-control" placeholder=@Translate("Local ID") />
+            <label class="col-md-4 col-form-label">@Translate("EDI ID"):</label>
+            <input class="col-md-7 form-control"
+                   value="@ChildModel.Ediid"
+                   disabled />
         </div>
 
+        <!-- Local ID -->
         <div class="form-group row">
-            <label class="col-md-4 col-form-label" for="DOB">@Translate("Date of Birth")<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-            <input type="date" value="@dob" format-value="YYYY-MM-DD" class="col-md-7 form-control" @onchange="@(e =>DOBChange(e))" />
+            <label class="col-md-4 col-form-label">@Translate("Local ID"):</label>
+            <input class="col-md-7 form-control"
+                   @bind-value="ChildModel.LocalId"
+                   placeholder="@Translate("Local ID")" />
         </div>
 
+        <!-- DOB -->
         <div class="form-group row">
-            <label class="col-md-4 col-form-label" for="PostalCodeZip">@Translate("Postal/Zip"): </label>
-            <input type="text" @bind-value="ChildModel.PostalCode" class="col-md-7 form-control" placeholder=@Translate("Postal/Zip") />
+            <label class="col-md-4 col-form-label">
+                @Translate("Date of Birth")
+                <i class="fa fa-asterisk text-danger"></i>:
+            </label>
+            @* <InputDate class="col-md-7 form-control" @bind-Value="ChildModel.Dob" /> *@
+                       
+       @*      <InputDateYMD @bind-Value="ChildModel.Dob"
+                          class="col-md-7 form-control" /> *@
+
+
+
+            <SfDatePicker TValue="DateTime?"
+                          @bind-Value="ChildModel.Dob"
+                          Format="yyyy-MM-dd"
+                          CssClass="col-md-7 form-control" />
+
         </div>
 
+        <!-- Postal Code -->
         <div class="form-group row">
-            <label class="col-md-4 col-form-label" for="Gender">@Translate("Gender")<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-            <select class="col-md-7" value="@genderid" @onchange="@(e =>GenderChange(e))">
-                @if (Genders != null)
+            <label class="col-md-4 col-form-label">@Translate("Postal/Zip"):</label>
+            <input class="col-md-7 form-control"
+                   @bind-value="ChildModel.PostalCode"
+                   placeholder="@Translate("Postal/Zip")" />
+        </div>
+
+        <!-- Gender -->
+        <div class="form-group row">
+            <label class="col-md-4 col-form-label">
+                @Translate("Gender")
+                <i class="fa fa-asterisk text-danger"></i>:
+            </label>
+
+            <select class="col-md-7"
+                    value="@(ChildModel.GenderId?.ToString() ?? "")"
+                    @onchange="GenderChanged">
+                @foreach (var option in Genders ?? Enumerable.Empty<SelectListItem>())
                 {
-                    @foreach (var option in Genders)
-                    {
-                        <option value="@option.Value">@option.Text</option>
-                    }
+                    <option value="@option.Value">@option.Text</option>
                 }
             </select>
         </div>
 
-        @if (@ChildModel.IsAdmin.HasValue && @ChildModel.IsAdmin.Value)
+        @if (ChildModel.IsAdmin == true)
         {
+            <!-- Site -->
             <div class="form-group row">
-                <label class="col-md-4 col-form-label" for="Site">@Translate("Site")<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-                <select class="col-md-7" value="@siteid" @onchange="@(e =>SiteChange(e))">
-                    @if (Sites != null)
+                <label class="col-md-4 col-form-label">
+                    @Translate("Site")
+                    <i class="fa fa-asterisk text-danger"></i>:
+                </label>
+
+                <select disabled class="col-md-7"
+                        value="@(ChildModel.SiteId.ToString() ?? "0")"
+                        @onchange="SiteChanged">
+                    @foreach (var option in Sites ?? Enumerable.Empty<SelectListItem>())
                     {
-                        @foreach (var option in Sites)
-                        {
-                            <option value="@option.Value">@option.Text</option>
-                        }
+                        <option value="@option.Value">@option.Text</option>
                     }
                 </select>
             </div>
 
+            <!-- School -->
             <div class="form-group row">
-                <label class="col-md-4 col-form-label" for="School">@Translate("School")<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-                <select class="col-md-7" value="@schoolid" @onchange="@(e =>SchoolChange(e))">
-                    @if (Schools != null)
+                <label class="col-md-4 col-form-label">
+                    @Translate("School")
+                    <i class="fa fa-asterisk text-danger"></i>:
+                </label>
+
+                <select disabled class="col-md-7"
+                        value="@(ChildModel.SchoolId?.ToString() ?? "0")"
+                        @onchange="SchoolChanged">
+                    @foreach (var option in Schools ?? Enumerable.Empty<SelectListItem>())
                     {
-                        @foreach (var option in Schools)
-                        {
-                            <option value="@option.Value">@option.Text</option>
-                        }
+                        <option value="@option.Value">@option.Text</option>
                     }
                 </select>
             </div>
 
+            <!-- Teacher -->
             <div class="form-group row">
-                <label class="col-md-4 col-form-label" for="Teacher">@Translate("Teacher")<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-                <select class="col-md-7" value="@teacherid" @onchange="@(e =>TeacherChange(e))">
-                    @if (Teachers != null)
+                <label class="col-md-4 col-form-label">
+                    @Translate("Teacher")
+                    <i class="fa fa-asterisk text-danger"></i>:
+                </label>
+
+                <select disabled class="col-md-7"
+                        value="@(ChildModel.TeacherId?.ToString() ?? "0")"
+                        @onchange="TeacherChanged">
+                    @foreach (var option in Teachers ?? Enumerable.Empty<SelectListItem>())
                     {
-                        @foreach (var option in Teachers)
-                        {
-                            <option value="@option.Value">@option.Text</option>
-                        }
+                        <option value="@option.Value">@option.Text</option>
                     }
                 </select>
             </div>
 
+            <!-- Year (read-only) -->
             <div class="form-group row">
-                <label class="col-md-4 col-form-label" for="Year">@Translate("Year")<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-                <select class="col-md-7" value="@yearid" @onchange="@(e =>YearChange(e))">
-                    @if (Years != null)
+                <label class="col-md-4 col-form-label">
+                    @Translate("Year")
+                    <i class="fa fa-asterisk text-danger"></i>:
+                </label>
+
+                <select class="col-md-7"
+                        value="@(ChildModel.YearId?.ToString() ?? "")"
+                        disabled>
+                    @foreach (var option in Years ?? Enumerable.Empty<SelectListItem>())
                     {
-                        @foreach (var option in Years)
-                        {
-                            <option value="@option.Value">@option.Text</option>
-                        }
+                        <option value="@option.Value">@option.Text</option>
                     }
                 </select>
             </div>
         }
         else
         {
+            <!-- Non-admin: all read-only -->
+
             <div class="form-group row">
-                <label class="col-md-4 col-form-label" for="Site">@Translate("Site"): </label>
-                <select class="col-md-7" value="@siteid" disabled>
-                    @if (Sites != null)
+                <label class="col-md-4 col-form-label">@Translate("Site"):</label>
+                <select class="col-md-7"
+                        value="@(ChildModel.SiteId.ToString() ?? "0")"
+                        disabled>
+                    @foreach (var option in Sites ?? Enumerable.Empty<SelectListItem>())
                     {
-                        @foreach (var option in Sites)
-                        {
-                            <option value="@option.Value">@option.Text</option>
-                        }
+                        <option value="@option.Value">@option.Text</option>
                     }
                 </select>
             </div>
 
             <div class="form-group row">
-                <label class="col-md-4 col-form-label" for="School">@Translate("School"): </label>
-                <select class="col-md-7" value="@schoolid" disabled>
-                    @if (Schools != null)
+                <label class="col-md-4 col-form-label">@Translate("School"):</label>
+                <select class="col-md-7"
+                        value="@(ChildModel.SchoolId?.ToString() ?? "0")"
+                        disabled>
+                    @foreach (var option in Schools ?? Enumerable.Empty<SelectListItem>())
                     {
-                        @foreach (var option in Schools)
-                        {
-                            <option value="@option.Value">@option.Text</option>
-                        }
+                        <option value="@option.Value">@option.Text</option>
                     }
                 </select>
             </div>
 
             <div class="form-group row">
-                <label class="col-md-4 col-form-label" for="Teacher">@Translate("Teacher"): </label>
-                <select class="col-md-7" value="@teacherid" disabled>
-                    @if (Teachers != null)
+                <label class="col-md-4 col-form-label">@Translate("Teacher"):</label>
+                <select class="col-md-7"
+                        value="@(ChildModel.TeacherId?.ToString() ?? "0")"
+                        disabled>
+                    @foreach (var option in Teachers ?? Enumerable.Empty<SelectListItem>())
                     {
-                        @foreach (var option in Teachers)
-                        {
-                            <option value="@option.Value">@option.Text</option>
-                        }
+                        <option value="@option.Value">@option.Text</option>
                     }
                 </select>
             </div>
 
             <div class="form-group row">
-                <label class="col-md-4 col-form-label" for="Year">@Translate("Year"): </label>
-                <select class="col-md-7" value="@yearid" disabled>
-                    @if (Years != null)
+                <label class="col-md-4 col-form-label">@Translate("Year"):</label>
+                <select class="col-md-7"
+                        value="@(ChildModel.YearId?.ToString() ?? "")"
+                        disabled>
+                    @foreach (var option in Years ?? Enumerable.Empty<SelectListItem>())
                     {
-                        @foreach (var option in Years)
-                        {
-                            <option value="@option.Value">@option.Text</option>
-                        }
+                        <option value="@option.Value">@option.Text</option>
                     }
                 </select>
             </div>
         }
-
     </div>
+
     <div class="card-footer">
-        <button type="submit" class="btn btn-success"><i class="fa fa-save bg whiteiconcolor"></i> @Translate("Save")</button>
+        <button type="submit" class="btn btn-success">
+            <i class="fa fa-save bg whiteiconcolor"></i>
+            @Translate("Save")
+        </button>
     </div>
 </EditForm>
 
 
+
+
+
 @code {
-    [Parameter]
-    public ChildItemViewModel ChildModel { get; set; }
+    [Parameter] public ChildItemViewModel ChildModel { get; set; }
+    [Parameter] public EventCallback HandleValidSubmit { get; set; }
 
-    [Parameter]
-    public EventCallback HandleValidSubmit { get; set; }
+    public IEnumerable<SelectListItem> Sites { get; set; } = Array.Empty<SelectListItem>();
+    public IEnumerable<SelectListItem> Schools { get; set; } = Array.Empty<SelectListItem>();
+    public IEnumerable<SelectListItem> Teachers { get; set; } = Array.Empty<SelectListItem>();
+    public IEnumerable<SelectListItem> Years { get; set; } = Array.Empty<SelectListItem>();
+    public IEnumerable<SelectListItem> Genders { get; set; } = Array.Empty<SelectListItem>();
 
-    private string dob { get; set; }
+    private bool _lookupsLoaded;
+    private int? _loadedSiteId;
+    private int? _loadedSchoolId;
+    private int? _lastTeacherId;
 
-    public IEnumerable<SelectListItem> Sites { get; set; }
+    private async Task OnValidSubmitInternal(EditContext _)
+        => await HandleValidSubmit.InvokeAsync();
 
-    public IEnumerable<SelectListItem> Schools { get; set; }
-
-    public IEnumerable<SelectListItem> Teachers { get; set; }
-
-    public IEnumerable<SelectListItem> Years { get; set; }
-
-    public IEnumerable<SelectListItem> Genders { get; set; }
-
-    public string yearid { get; set; }
-
-    public string genderid { get; set; }
-
-    public string siteid { get; set; }
-
-    public string schoolid { get; set; }
-
-    public string teacherid { get; set; }
-
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnParametersSetAsync()
     {
-        Sites = await sharedService.GetSites();
-        Years = await sharedService.GetYears();
-
-        if (ChildModel.YearId == 0 && Years.Count() == 2)
+        // Load global dropdown lists once
+        if (!_lookupsLoaded)
         {
-            ChildModel.YearId = int.Parse(Years.Where(t => !string.IsNullOrEmpty(t.Value)).First().Value);
+            Sites = await sharedService.GetSites();
+            Years = await sharedService.GetYears();     // even if disabled, used to display text
+            Genders = await sharedService.GetGenders();
+            _lookupsLoaded = true;
         }
 
-        Genders = await sharedService.GetGenders();
+        // Year comes from session (your design) – keep it aligned
+        if (!ChildModel.YearId.HasValue || ChildModel.YearId.Value == 0)
+            ChildModel.YearId = UserSettings.YearId;
 
-        if (ChildModel.TeacherId.HasValue)
+        // If teacher exists, resolve Site/School/Teacher numbers and province/year info in ONE query
+        if (ChildModel.TeacherId.HasValue && ChildModel.TeacherId.Value > 0)
         {
-            var teacher = dbContext.Teachers.Where(p => p.Id == ChildModel.TeacherId).FirstOrDefault();
-            var school = dbContext.Schools.Where(p => p.Id == teacher.SchoolId).FirstOrDefault();
-            var site = dbContext.Sites.Where(p => p.Id == school.SiteId).FirstOrDefault();
-
-            ChildModel.SiteId = site.Id;
-            ChildModel.SiteNumber = site.SiteNumber;
-            ChildModel.SchoolId = school.Id;
-            ChildModel.SchoolNumber = school.SchoolNumber;
-            ChildModel.TeacherNumber = teacher.TeacherNumber;
-
-            siteid = ChildModel.SiteId.ToString();
-
-            Schools = await sharedService.GetSchools(ChildModel.SiteId);
-            schoolid = ChildModel.SchoolId.ToString();
-
-            Teachers = await sharedService.GetTeachers(ChildModel.SchoolId.Value);
-            teacherid = ChildModel.TeacherId.ToString();
-
-            var province = dbContext.Provinces.Where(p => p.Id == school.ProvinceId).FirstOrDefault();
-            ChildModel.EDICode = province.EDICode;
-            ChildModel.EdiCodeString = ChildModel.EDICode < 10 ? "0" + province.EDICode.ToString() : province.EDICode.ToString();
-
-            if (ChildModel.Id > 0)
+            if (_lastTeacherId != ChildModel.TeacherId)
             {
-                yearid = ChildModel.YearId.HasValue ? ChildModel.YearId.ToString() : string.Empty;
-
-                var year = dbContext.Years.Where(p => p.Id == ChildModel.YearId).FirstOrDefault();
-                ChildModel.Ediyear = year.Ediyear;
-                ChildModel.EdiyearString = year.Ediyear.ToString().Substring(2);
-
-                genderid = ChildModel.GenderId.HasValue ? ChildModel.GenderId.ToString() : string.Empty;
-
-                dob = ChildModel.Dob.Value.ToString("yyyy-MM-dd");
-            }
-            else
-            {
-                var year = dbContext.Years.Where(p => p.Ediyear == DateTime.Now.Year).FirstOrDefault();
-
-                yearid = year.Id.ToString();
-                ChildModel.YearId = year.Id;
-                ChildModel.Ediyear = year.Ediyear;
-                ChildModel.EdiyearString = year.Ediyear.ToString().Substring(2);
-
-                genderid = string.Empty;
-                dob = string.Empty;
-
-                GenerateEDIID();
+                _lastTeacherId = ChildModel.TeacherId;
+                await HydrateFromTeacherAsync(ChildModel.TeacherId.Value);
             }
         }
-    }
 
-    private void YearChange(ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
-
-        ChildModel.YearId = null;
-
-        if (int.TryParse(selectedString, out int newyearid))
+        // If we have a SiteId, ensure Schools list is loaded
+        if (ChildModel.SiteId.HasValue && ChildModel.SiteId.Value > 0 && _loadedSiteId != ChildModel.SiteId)
         {
-            ChildModel.YearId = newyearid;
-            var year = dbContext.Years.Where(p => p.Id == ChildModel.YearId).FirstOrDefault();
-            ChildModel.Ediyear = year.Ediyear;
-            ChildModel.EdiyearString = year.Ediyear.ToString().Substring(2);
-
-            GenerateEDIID();
-            StateHasChanged();
+            _loadedSiteId = ChildModel.SiteId;
+            Schools = await sharedService.GetSchools(_loadedSiteId.Value);
         }
-    }
 
-    private void GenderChange(ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
-
-        ChildModel.GenderId = null;
-
-        if (int.TryParse(selectedString, out int newid))
+        // If we have a SchoolId, ensure Teachers list is loaded
+        if (ChildModel.SchoolId.HasValue && ChildModel.SchoolId.Value > 0 && _loadedSchoolId != ChildModel.SchoolId)
         {
-            ChildModel.GenderId = newid;
-            StateHasChanged();
+            _loadedSchoolId = ChildModel.SchoolId;
+            Teachers = await sharedService.GetTeachers(_loadedSchoolId.Value);
         }
+
+        // Ensure EDIID is calculated if needed (only when the parts exist)
+        await GenerateEDIIDAsync();
     }
 
-    private async Task SiteChange(ChangeEventArgs e)
+    private async Task HydrateFromTeacherAsync(int teacherId)
     {
-        string selectedString = e.Value.ToString();
+        await using var ctx = await DbFactory.CreateDbContextAsync();
 
-        ChildModel.Ediid = null;
-
-        schoolid = "0";
-        teacherid = "0";
-
-        Schools = await sharedService.GetSchools(0);
-        Teachers = await sharedService.GetTeachers(0);
-
-        ChildModel.SiteId = 0;
-        ChildModel.SiteNumber = null;
-        ChildModel.SchoolId = 0;
-        ChildModel.SchoolNumber = null;
-        ChildModel.TeacherId = 0;
-        ChildModel.TeacherNumber = null;
-
-        if (int.TryParse(selectedString, out int ctid))
-        {
-            ChildModel.SiteId = ctid;
-            var site = dbContext.Sites.Where(p => p.Id == ctid).FirstOrDefault();
-            ChildModel.SiteNumber = site.SiteNumber;
-
-            Schools = await sharedService.GetSchools(ctid);
-            StateHasChanged();
-        }
-    }
-
-    private async Task SchoolChange(ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
-
-        ChildModel.Ediid = null;
-
-        teacherid = "0";
-        Teachers = await sharedService.GetTeachers(0);
-
-        ChildModel.SchoolId = 0;
-        ChildModel.SchoolNumber = null;
-        ChildModel.TeacherId = 0;
-        ChildModel.TeacherNumber = null;
-
-        if (int.TryParse(selectedString, out int itid))
-        {
-            ChildModel.SchoolId = itid;
-            var school = dbContext.Schools.Where(p => p.Id == itid).FirstOrDefault();
-            ChildModel.SchoolNumber = school.SchoolNumber;
-
-            Teachers = await sharedService.GetTeachers(itid);
-
-            var province = dbContext.Provinces.Where(p => p.Id == school.ProvinceId).FirstOrDefault();
-            ChildModel.EDICode = province.EDICode;
-            ChildModel.EdiCodeString = ChildModel.EDICode < 10 ? "0" + province.EDICode.ToString() : province.EDICode.ToString();
-
-            StateHasChanged();
-        }
-    }
-
-    private void TeacherChange(ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
-
-        ChildModel.Ediid = null;
-
-        ChildModel.TeacherId = 0;
-
-        if (int.TryParse(selectedString, out int itid))
-        {
-            ChildModel.TeacherId = itid;
-
-            var teacher = dbContext.Teachers.Where(p => p.Id == itid).FirstOrDefault();
-            ChildModel.TeacherNumber = teacher.TeacherNumber;
-
-            GenerateEDIID();
-            StateHasChanged();
-        }
-    }
-
-    private void DOBChange(Microsoft.AspNetCore.Components.ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
-
-        ChildModel.Dob = null;
-
-        if (DateTime.TryParse(selectedString, out DateTime newdate))
-        {
-            ChildModel.Dob = newdate;
-            StateHasChanged();
-        }
-    }
-
-    private void GenerateEDIID()
-    {
-        if (!string.IsNullOrEmpty(ChildModel.EdiyearString) &&
-                !string.IsNullOrEmpty(ChildModel.EdiCodeString) &&
-                !string.IsNullOrEmpty(ChildModel.SiteNumber) &&
-                !string.IsNullOrEmpty(ChildModel.SchoolNumber) &&
-                !string.IsNullOrEmpty(ChildModel.TeacherNumber))
-        {
-            var classtime = dbContext.SystemConfigurations.Where(p => p.FieldName == "ClassTime").Select(p=>p.FieldValue).FirstOrDefault();
-
-            var childnumberstring = string.Empty;
-
-            var originalchild = dbContext.Children.Where(p => p.Id == ChildModel.Id).FirstOrDefault();
-
-            if (originalchild == null || originalchild.TeacherId != ChildModel.TeacherId)
+        // One projection: Teacher -> School -> Site -> Province -> Year
+        var data = await ctx.Teachers
+            .AsNoTracking()
+            .Where(t => t.Id == teacherId)
+            .Select(t => new
             {
-                var childnumbers = dbContext.Children.Where(c => c.TeacherId == ChildModel.TeacherId).Select(c => c.ChildNumber).ToList();
+                TeacherId = t.Id,
+                TeacherNumber = t.TeacherNumber,
+                SchoolId = t.SchoolId,
+                SchoolNumber = t.School.SchoolNumber,
+                SiteId = t.School.SiteId,
+                SiteNumber = t.School.Site.SiteNumber,
+                ProvinceEDICode = t.School.Province.EDICode,
+                EdiYear = t.Year.Ediyear
+            })
+            .FirstOrDefaultAsync();
 
-                List<int> newnumbers = new List<int>();
+        if (data == null)
+            return;
 
-                foreach (var childnumber in childnumbers)
-                {
-                    if(!string.IsNullOrEmpty(childnumber))
-                    {
-                        var number = int.Parse(childnumber);
-                        newnumbers.Add(number);
-                    }
-                }
+        ChildModel.TeacherId = data.TeacherId;
+        ChildModel.TeacherNumber = data.TeacherNumber;
 
-                if (newnumbers.Count() > 0)
-                {
-                    newnumbers.Sort((a, b) => b.CompareTo(a));
-                }
+        ChildModel.SchoolId = data.SchoolId;
+        ChildModel.SchoolNumber = data.SchoolNumber;
 
-                var biggestnumber = newnumbers.Count() > 0 ? newnumbers.First() + 1 : 1;
+        ChildModel.SiteId = data.SiteId;
+        ChildModel.SiteNumber = data.SiteNumber;
 
-                if (biggestnumber < 10)
-                    childnumberstring = "0" + biggestnumber.ToString();
-                else
-                    childnumberstring = biggestnumber.ToString();
+        ChildModel.EDICode = data.ProvinceEDICode;
+        ChildModel.EdiCodeString = ChildModel.EDICode.HasValue
+            ? (ChildModel.EDICode.Value < 10 ? "0" + ChildModel.EDICode.Value : ChildModel.EDICode.Value.ToString())
+            : null;
 
-                ChildModel.ChildNumber = childnumberstring;
-            }
-            else
-            {
-                childnumberstring = originalchild.ChildNumber;
-                ChildModel.ChildNumber = childnumberstring;
-            }
+        ChildModel.Ediyear = data.EdiYear;
+        ChildModel.EdiyearString = data.EdiYear.HasValue ? data.EdiYear.Value.ToString().Substring(2) : null;
 
-            var ediid = ChildModel.EdiyearString +
-                                    ChildModel.EdiCodeString +
-                                    ChildModel.SiteNumber +
-                                    ChildModel.SchoolNumber +
-                                    ChildModel.TeacherNumber +
-                                    classtime +
-                                    childnumberstring;
+        // Load dependent dropdowns
+        _loadedSiteId = ChildModel.SiteId;
+        Schools = await sharedService.GetSchools(ChildModel.SiteId.Value);
 
-            if(string.IsNullOrEmpty(ChildModel.Ediid) || ChildModel.Ediid != ediid)
-            {
-                ChildModel.Ediid = ediid;
-                StateHasChanged();
-            }
+        _loadedSchoolId = ChildModel.SchoolId;
+        Teachers = await sharedService.GetTeachers(ChildModel.SchoolId.Value);
+    }
+
+    private Task GenderChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var gid))
+            ChildModel.GenderId = gid;
+        else
+            ChildModel.GenderId = null;
+
+        return Task.CompletedTask;
+    }
+
+    private async Task SiteChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var sid) && sid > 0)
+        {
+            ChildModel.SiteId = sid;
+            ChildModel.SiteNumber = null; // can be filled via a query if you need it immediately
+
+            // reset downstream
+            ChildModel.SchoolId = null;
+            ChildModel.SchoolNumber = null;
+            ChildModel.TeacherId = null;
+            ChildModel.TeacherNumber = null;
+
+            Schools = await sharedService.GetSchools(sid);
+            Teachers = await sharedService.GetTeachers(0);
+
+            _loadedSiteId = sid;
+            _loadedSchoolId = null;
         }
         else
         {
-            ChildModel.Ediid = null;
-            StateHasChanged();
+            ChildModel.SiteId = null;
+            Schools = await sharedService.GetSchools(0);
+            Teachers = await sharedService.GetTeachers(0);
         }
+
+        await GenerateEDIIDAsync();
+        await InvokeAsync(StateHasChanged);
     }
 
-    private string Translate(string word)
+    private async Task SchoolChanged(ChangeEventArgs e)
     {
-        return sharedService.GetTranslate(word);
+        if (int.TryParse(e.Value?.ToString(), out var schoolId) && schoolId > 0)
+        {
+            ChildModel.SchoolId = schoolId;
+            ChildModel.SchoolNumber = null;
+
+            // reset downstream
+            ChildModel.TeacherId = null;
+            ChildModel.TeacherNumber = null;
+
+            Teachers = await sharedService.GetTeachers(schoolId);
+            _loadedSchoolId = schoolId;
+
+            // Update province EDI code for this school (single query)
+            await using var ctx = await DbFactory.CreateDbContextAsync();
+            var provCode = await ctx.Schools
+                .AsNoTracking()
+                .Where(s => s.Id == schoolId)
+                .Select(s => s.Province.EDICode)
+                .FirstOrDefaultAsync();
+
+            ChildModel.EDICode = provCode;
+            ChildModel.EdiCodeString = provCode.HasValue
+                ? (provCode.Value < 10 ? "0" + provCode.Value : provCode.Value.ToString())
+                : null;
+        }
+        else
+        {
+            ChildModel.SchoolId = null;
+            Teachers = await sharedService.GetTeachers(0);
+        }
+
+        await GenerateEDIIDAsync();
+        await InvokeAsync(StateHasChanged);
     }
+
+    private async Task TeacherChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var teacherId) && teacherId > 0)
+        {
+            ChildModel.TeacherId = teacherId;
+
+            // Get teacher number (single query)
+            await using var ctx = await DbFactory.CreateDbContextAsync();
+            ChildModel.TeacherNumber = await ctx.Teachers
+                .AsNoTracking()
+                .Where(t => t.Id == teacherId)
+                .Select(t => t.TeacherNumber)
+                .FirstOrDefaultAsync();
+        }
+        else
+        {
+            ChildModel.TeacherId = null;
+            ChildModel.TeacherNumber = null;
+        }
+
+        await GenerateEDIIDAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task GenerateEDIIDAsync()
+    {
+        // Only build EDIID when the components exist
+        if (string.IsNullOrEmpty(ChildModel.EdiyearString) ||
+            string.IsNullOrEmpty(ChildModel.EdiCodeString) ||
+            string.IsNullOrEmpty(ChildModel.SiteNumber) ||
+            string.IsNullOrEmpty(ChildModel.SchoolNumber) ||
+            string.IsNullOrEmpty(ChildModel.TeacherNumber))
+        {
+            ChildModel.Ediid = null;
+            return;
+        }
+
+        await using var ctx = await DbFactory.CreateDbContextAsync();
+
+        var classtime = await ctx.SystemConfigurations
+            .AsNoTracking()
+            .Where(c => c.FieldName == "ClassTime")
+            .Select(c => c.FieldValue)
+            .FirstOrDefaultAsync();
+
+        classtime ??= "";
+
+        // Determine child number
+        string childNumberString;
+
+        var original = await ctx.Children
+            .AsNoTracking()
+            .Where(c => c.Id == ChildModel.Id)
+            .Select(c => new { c.TeacherId, c.ChildNumber })
+            .FirstOrDefaultAsync();
+
+        if (original == null || original.TeacherId != ChildModel.TeacherId)
+        {
+            // get existing child numbers for the teacher
+            var childNumbers = await ctx.Children
+                .AsNoTracking()
+                .Where(c => c.TeacherId == ChildModel.TeacherId)
+                .Select(c => c.ChildNumber)
+                .ToListAsync();
+
+            var nums = childNumbers
+                .Where(s => !string.IsNullOrWhiteSpace(s) && int.TryParse(s, out _))
+                .Select(int.Parse)
+                .ToList();
+
+            var next = (nums.Count > 0 ? nums.Max() + 1 : 1);
+            childNumberString = next < 10 ? "0" + next : next.ToString();
+
+            ChildModel.ChildNumber = childNumberString;
+        }
+        else
+        {
+            childNumberString = original.ChildNumber;
+            ChildModel.ChildNumber = childNumberString;
+        }
+
+        var ediid = ChildModel.EdiyearString +
+                    ChildModel.EdiCodeString +
+                    ChildModel.SiteNumber +
+                    ChildModel.SchoolNumber +
+                    ChildModel.TeacherNumber +
+                    classtime +
+                    childNumberString;
+
+        ChildModel.Ediid = ediid;
+    }
+
+    private string Translate(string word) => sharedService.GetTranslate(word);
 }
+

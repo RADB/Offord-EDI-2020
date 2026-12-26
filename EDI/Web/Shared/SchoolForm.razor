@@ -2,16 +2,20 @@
 @inject ISiteService siteService
 @inject ISchoolService schoolService
 @inject ISharedService sharedService
-@inject ServiceContext dbContext;
+@inject UserSettings UserSettings;
 
-<EditForm Model="@SchoolModel" OnValidSubmit="@HandleValidSubmit" enctype="multipart/form-data" class="form-horizontal">
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Mvc.Rendering
+
+
+<EditForm Model="@SchoolModel" OnValidSubmit="OnValidSubmitInternal" enctype="multipart/form-data" class="form-horizontal">
     <div class="card-body">
         <DataAnnotationsValidator />
         <div class="text-danger"><ValidationSummary /></div>
 
         <div class="form-group row">
             <label class="col-md-4 col-form-label" for="SchoolNumber">School Number<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-            <input type="text" @bind-value="SchoolModel.SchoolNumber" class="col-md-7 form-control" placeholder="School Number" />
+            <input disabled type="text" @bind-value="SchoolModel.SchoolNumber" class="col-md-7 form-control" placeholder="School Number" />
         </div>
 
         <div class="form-group row">
@@ -21,26 +25,28 @@
 
         <div class="form-group row">
             <label class="col-md-4 col-form-label" for="Country">Country<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-            <select class="col-md-7" value="@countryid" @onchange="@(e =>CountryChange(e))">
-                @if (Countries != null)
+
+
+            <select class="col-md-7"
+                    value="@(SchoolModel.CountryId == 0 ? "" : SchoolModel.CountryId.ToString())"
+                    @onchange="CountryChanged">
+                @foreach (var option in Countries ?? Enumerable.Empty<SelectListItem>())
                 {
-                    @foreach (var option in Countries)
-                    {
-                        <option value="@option.Value">@option.Text</option>
-                    }
+                    <option value="@option.Value">@option.Text</option>
                 }
             </select>
+
+
         </div>
 
         <div class="form-group row">
             <label class="col-md-4 col-form-label" for="Province">Province<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-            <select class="col-md-7" value="@provinceid" @onchange="@(e =>ProvinceChange(e))">
-                @if (Provinces != null)
+            <select class="col-md-7"
+                    value="@(SchoolModel.ProvinceId == 0 ? "0" : SchoolModel.ProvinceId.ToString())"
+                    @onchange="ProvinceChanged">
+                @foreach (var option in Provinces ?? Enumerable.Empty<SelectListItem>())
                 {
-                    @foreach (var option in Provinces)
-                    {
-                        <option value="@option.Value">@option.Text</option>
-                    }
+                    <option value="@option.Value">@option.Text</option>
                 }
             </select>
         </div>
@@ -62,13 +68,12 @@
 
         <div class="form-group row">
             <label class="col-md-4 col-form-label" for="Site">Site<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-            <select class="col-md-7" value="@siteid" @onchange="@(e =>SiteChange(e))">
-                @if (Sites != null)
+            <select disabled class="col-md-7"
+                    value="@(SchoolModel.SiteId == 0 ? "0" : SchoolModel.SiteId.ToString())"
+                    @onchange="SiteChanged">
+                @foreach (var option in Sites ?? Enumerable.Empty<SelectListItem>())
                 {
-                    @foreach (var option in Sites)
-                    {
-                        <option value="@option.Value">@option.Text</option>
-                    }
+                    <option value="@option.Value">@option.Text</option>
                 }
             </select>
         </div>
@@ -76,13 +81,12 @@
 
         <div class="form-group row">
             <label class="col-md-4 col-form-label" for="Year">Year<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-            <select class="col-md-7" value="@yearid" @onchange="@(e =>YearChange(e))">
-                @if (Years != null)
+            <select disabled class="col-md-7"
+                    value="@(SchoolModel.YearId?.ToString() ?? "")"
+                    @onchange="YearChanged">
+                @foreach (var option in Years ?? Enumerable.Empty<SelectListItem>())
                 {
-                    @foreach (var option in Years)
-                    {
-                        <option value="@option.Value">@option.Text</option>
-                    }
+                    <option value="@option.Value">@option.Text</option>
                 }
             </select>
         </div>
@@ -94,130 +98,139 @@
 
 
 @code {
-    [Parameter]
-    public SchoolItemViewModel SchoolModel { get; set; }
+    [Parameter] public SchoolItemViewModel SchoolModel { get; set; }
+    [Parameter] public EventCallback HandleValidSubmit { get; set; }
 
-    [Parameter]
-    public EventCallback HandleValidSubmit { get; set; }
+    public IEnumerable<SelectListItem> Countries { get; set; } = Array.Empty<SelectListItem>();
+    public IEnumerable<SelectListItem> Provinces { get; set; } = Array.Empty<SelectListItem>();
+    public IEnumerable<SelectListItem> Sites { get; set; } = Array.Empty<SelectListItem>();
+    public IEnumerable<SelectListItem> Years { get; set; } = Array.Empty<SelectListItem>();
 
-    public IEnumerable<SelectListItem> Countries { get; set; }
+    private bool _lookupsLoaded;
+    private int? _loadedProvinceCountryId;
 
-    public IEnumerable<SelectListItem> Provinces { get; set; }
-
-    public IEnumerable<SelectListItem> Sites { get; set; }
-
-    public string countryid { get; set; }
-
-    public string provinceid { get; set; }
-
-    public string siteid { get; set; }
-
-    public IEnumerable<SelectListItem> Years { get; set; }
-
-    public string yearid { get; set; }
-
-    protected override async Task OnInitializedAsync()
+    private async Task OnValidSubmitInternal(EditContext _)
     {
-        Sites = await sharedService.GetSites();
-        siteid = SchoolModel.SiteId.ToString();
+        await HandleValidSubmit.InvokeAsync();
+    }    
 
-        Countries = await sharedService.GetCountries();
-
-        countryid = SchoolModel.CountryId.ToString();
-
-        if(string.IsNullOrEmpty(countryid) || SchoolModel.CountryId == 0)
+    protected override async Task OnParametersSetAsync()
+    {
+        // If we ever got an empty list due to a transient failure, reload.
+        if (!_lookupsLoaded || Countries == null || !Countries.Any() || Sites == null || !Sites.Any() || Years == null || !Years.Any())
         {
-            var cid = dbContext.Countries.Where(p => p.English == "Canada").Select(p => p.Id).FirstOrDefault();
-            countryid = cid.ToString();
+            Sites = await sharedService.GetSites();
+            Countries = await sharedService.GetCountries();
+            Years = await sharedService.GetYears();
+
+            _lookupsLoaded = true;
+        }
+
+        // Year is session-driven (your design): set it once if missing
+        if (SchoolModel.YearId == null)
+            SchoolModel.YearId = UserSettings.YearId;
+
+        // Default Country if not set (CountryId is int)
+        if (SchoolModel.CountryId == 0)
+        {
+            var canada = Countries.FirstOrDefault(x => x.Text == "Canada");
+            if (canada != null && int.TryParse(canada.Value, out var cid))
+                SchoolModel.CountryId = cid;
+        }
+
+        // Load provinces for country
+        await EnsureProvincesLoadedAsync();
+
+        // Default Province if not set
+        if (SchoolModel.ProvinceId == 0)
+        {
+            var ontario = Provinces.FirstOrDefault(x => x.Text == "Ontario");
+            if (ontario != null && int.TryParse(ontario.Value, out var pid))
+                SchoolModel.ProvinceId = pid;
+        }
+    }
+
+    private async Task EnsureProvincesLoadedAsync()
+    {
+        var cid = SchoolModel.CountryId;   // ✅ CountryId is int, not int?
+
+        if (cid <= 0)
+        {
+            Provinces = new List<SelectListItem>
+        {
+            new SelectListItem { Value = "0", Text = "Choose One...", Selected = true }
+        };
+            _loadedProvinceCountryId = null;
+            return;
+        }
+
+        if (_loadedProvinceCountryId == cid && Provinces != null && Provinces.Any())
+            return;
+
+        _loadedProvinceCountryId = cid;
+
+        Provinces = await sharedService.GetProvinces(cid);
+
+        // Default Province if missing
+        if (SchoolModel.ProvinceId == 0)
+        {
+            var ontario = Provinces.FirstOrDefault(x => x.Text == "Ontario");
+            if (ontario != null && int.TryParse(ontario.Value, out var onId))
+                SchoolModel.ProvinceId = onId;
+            else
+            {
+                var first = Provinces.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.Value) && x.Value != "0");
+                if (first != null && int.TryParse(first.Value, out var pid))
+                    SchoolModel.ProvinceId = pid;
+            }
+        }
+    }
+
+
+
+    private async Task CountryChanged(ChangeEventArgs e)
+    {
+        // empty string => 0 (meaning "no selection" for a non-nullable int)
+        if (int.TryParse(e.Value?.ToString(), out var cid))
             SchoolModel.CountryId = cid;
-
-            Provinces = await sharedService.GetProvinces(cid);
-        }
         else
-        {
-            Provinces = await sharedService.GetProvinces(SchoolModel.CountryId);
-        }
+            SchoolModel.CountryId = 0;
 
-        provinceid = SchoolModel.ProvinceId.ToString();
+        // reset dependent fields
+        SchoolModel.ProvinceId = 0; // or null if ProvinceId is int?
+        Provinces = await sharedService.GetProvinces(SchoolModel.CountryId);
 
-        if (string.IsNullOrEmpty(provinceid) || SchoolModel.ProvinceId == 0)
-        {
-            var pid = dbContext.Provinces.Where(p => p.English == "Ontario").Select(p => p.Id).FirstOrDefault();
-            provinceid = pid.ToString();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private Task ProvinceChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var pid))
             SchoolModel.ProvinceId = pid;
-        }
+        else
+            SchoolModel.ProvinceId = 0;
 
-        Years = await sharedService.GetYears();
-
-        if (SchoolModel.YearId == 0 && Years.Count() == 2)
-        {
-            SchoolModel.YearId = int.Parse(Years.Where(t => !string.IsNullOrEmpty(t.Value)).First().Value);
-        }
-        yearid = SchoolModel.YearId.HasValue ? SchoolModel.YearId.ToString() : string.Empty;
+        return Task.CompletedTask;
     }
 
-    private void SiteChange(ChangeEventArgs e)
+    private Task SiteChanged(ChangeEventArgs e)
     {
-        string selectedString = e.Value.ToString();
+        if (int.TryParse(e.Value?.ToString(), out var sid))
+            SchoolModel.SiteId = sid;
+        else
+            SchoolModel.SiteId = 0;
 
-        SchoolModel.SiteId = 0;
-
-        if (int.TryParse(selectedString, out int ctid))
-        {
-            SchoolModel.SiteId = ctid;
-        }
+        return Task.CompletedTask;
     }
-
-    private async Task CountryChange(ChangeEventArgs e)
+    private Task YearChanged(ChangeEventArgs e)
     {
-        string selectedString = e.Value.ToString();
+        var raw = e.Value?.ToString();
 
-        provinceid = "0";
+        if (int.TryParse(raw, out var yid))
+            SchoolModel.YearId = yid;
+        else
+            SchoolModel.YearId = null;
 
-        Provinces = await sharedService.GetProvinces(0);
-
-        SchoolModel.CountryId = 0;
-
-        if (int.TryParse(selectedString, out int ctid))
-        {
-            SchoolModel.CountryId = ctid;
-            Provinces = await sharedService.GetProvinces(ctid);
-        }
-    }
-
-    private void ProvinceChange(ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
-
-        SchoolModel.ProvinceId = 0;
-
-        if (int.TryParse(selectedString, out int itid))
-        {
-            SchoolModel.ProvinceId = itid;
-        }
-    }
-
-    //private void CheckElpschoolChange(ChangeEventArgs e)
-    //{
-    //    string selectedString = e.Value.ToString();
-
-    //    SchoolModel.Elpschool = null;
-
-    //    if (bool.TryParse(selectedString, out bool elpschool))
-    //    {
-    //        SchoolModel.Elpschool = elpschool;
-    //    }
-    //}
-
-    private void YearChange(ChangeEventArgs e)
-    {
-        string selectedString = e.Value.ToString();
-
-        SchoolModel.YearId = 0;
-
-        if (int.TryParse(selectedString, out int newyearid))
-        {
-            SchoolModel.YearId = newyearid;
-        }
+        return Task.CompletedTask;
     }
 }

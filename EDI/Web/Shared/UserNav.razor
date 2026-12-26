@@ -8,24 +8,32 @@
 
 @if (!string.IsNullOrEmpty(username))
 {
-    <li class="nav-item d-md-down-none" style="padding-right:20px; font-size: 20px;">
+    <div class="usernav">
         @if (UserSettings.IsTeacher)
         {
-            <div class="float-right">
-                <!--Check English or French -->
-                <SfSwitch CssClass="handle-text" OnLabel="French" OffLabel="English" @bind-Checked="@isFrench" ValueChange="@((Syncfusion.Blazor.Buttons.ChangeEventArgs<bool> e) =>OnEnglishChange(e))"></SfSwitch>
+            <div class="usernav-lang">
+                <SfSwitch CssClass="handle-text"
+                          OnLabel="French"
+                          OffLabel="English"
+                          @bind-Checked="@isFrench"
+                          ValueChange="@((Syncfusion.Blazor.Buttons.ChangeEventArgs<bool> e) => OnEnglishChange(e))">
+                </SfSwitch>
             </div>
         }
-    </li>
-    <li class="nav-item d-md-down-none" style="padding-right:20px; font-size: 20px;">
-        <div class="cf-identity-name">@username</div>
-    </li>
-    <li class="nav-item d-md-down-none" style="padding-top:13px;">
-        <form asp-area="" method="post" action="./signout">
-            @*<button style="border:none;" type="submit" href="#" data-toggle="tooltip" data-placement="bottom" title="Log Out"><i class="fas fa-sign-out-alt"></i></button>*@
-            <button class="btn btn-danger" type="submit" href="#" data-toggle="tooltip" data-placement="bottom" title="Log Out"><i class="fas fa-sign-out-alt"></i>@Translate("Log Out")</button>
-        </form>
-    </li>
+
+        <div class="usernav-name">
+            @username
+        </div>
+
+        <div class="usernav-logout">
+            <form method="post" action="./signout">
+                <button class="btn btn-danger" type="submit">
+                    <i class="fas fa-sign-out-alt"></i>
+                    @Translate("Log Out")
+                </button>
+            </form>
+        </div>
+    </div>
 }
 
 

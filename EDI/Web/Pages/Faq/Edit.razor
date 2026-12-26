@@ -61,6 +61,150 @@
 
 @code {
     [CascadingParameter] public IModalService ModalService { get; set; }
+
+    [Parameter] public int Id { get; set; }
+    [Parameter] public string Sender { get; set; }
+
+    private string Message { get; set; }
+    private string ErrorMessage { get; set; }
+
+    private FaqItemViewModel FaqModel { get; set; } = new();
+
+    // IMPORTANT: don't new() component refs
+    private FaqForm? faqform1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!UserSettings.IsAuthenticated)
+        {
+            NavigationManager.NavigateTo("./login");
+            return;
+        }
+
+        if (UserSettings.IsCoordinator)
+        {
+            NavigationManager.NavigateTo("./dashboard/index");
+            return;
+        }
+
+        FaqModel = await faqService.GetFaqItem(Id);
+
+        // Key fix: keep both properties in sync for binding
+        FaqModel.YearID = FaqModel.YearId;
+    }
+
+
+    private async Task HandleValidSubmit()
+    {
+        try
+        {
+            ErrorMessage = string.Empty;
+            Message = string.Empty;
+
+            var totalItems = await faqService.GetDuplicateCount(FaqModel.Question, FaqModel.Id, UserSettings.YearId);
+
+            if (totalItems > 0)
+            {
+                ErrorMessage = "The same Faq has already existed.";
+                toastService.ShowError(ErrorMessage);
+                return;
+            }
+
+            if (faqform1?.provinces?.ProvinceConfigModel == null)
+            {
+                ErrorMessage = "Form is not ready yet. Please try again.";
+                toastService.ShowError(ErrorMessage);
+                return;
+            }
+
+            // Year chosen in ProvincesYears
+            var selectedYear = faqform1.provinces.ProvinceConfigModel.YearID;
+            if (selectedYear == 0)
+            {
+                ErrorMessage = "Year is required.";
+                toastService.ShowError(ErrorMessage);
+                return;
+            }
+
+            // Keep both YearId + YearID consistent
+            FaqModel.YearId = selectedYear;
+            FaqModel.YearID = selectedYear;
+
+            // Rich text
+            if (faqform1.rte != null)
+            {
+                FaqModel.Answer = faqform1.rte.BindValue;
+            }
+
+            // Province flags
+            var pc = faqform1.provinces.ProvinceConfigModel;
+            FaqModel.Alberta = pc.Alberta;
+            FaqModel.BritishColumbia = pc.BritishColumbia;
+            FaqModel.FirstNations = pc.FirstNations;
+            FaqModel.Manitoba = pc.Manitoba;
+            FaqModel.MCFN = pc.MCFN;
+            FaqModel.NewBrunswick = pc.NewBrunswick;
+            FaqModel.NewfoundlandandLabrador = pc.NewfoundlandandLabrador;
+            FaqModel.NovaScotia = pc.NovaScotia;
+            FaqModel.Nunavut = pc.Nunavut;
+            FaqModel.Ontario = pc.Ontario;
+            FaqModel.PrinceEdwardIsland = pc.PrinceEdwardIsland;
+            FaqModel.Quebec = pc.Quebec;
+            FaqModel.Saskatchewan = pc.Saskatchewan;
+            FaqModel.YukonTerritory = pc.YukonTerritory;
+            FaqModel.NorthwestTerritories = pc.NorthwestTerritories;
+            FaqModel.NewYork = pc.NewYork;
+
+            // IMPORTANT: save the model you updated (NOT faqform1.FaqModel)
+            await faqService.UpdateFaqAsync(FaqModel);
+
+            Message = "Faq updated successfully.";
+            toastService.ShowSuccess(Message);
+
+            // optional: if you want to leave the page after save
+            // Exit();
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Save failed: {ex.Message}";
+            toastService.ShowError(ErrorMessage);
+
+            // Also log server-side if you have logging available
+            // Log.Error(ex, "FAQ Save failed");
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+
+    private void Exit()
+    {
+        if (Sender == "admin")
+            NavigationManager.NavigateTo("./faq/admin");
+        else
+            NavigationManager.NavigateTo("./faq/index");
+    }
+
+    // async Task, not async void
+    private async Task Reset()
+    {
+        FaqModel = await faqService.GetFaqItem(Id);
+
+        // Re-sync for year binding
+        FaqModel.YearID = FaqModel.YearId;
+
+        // If the child form caches state, we may need to force a re-render
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void Add()
+    {
+        NavigationManager.NavigateTo("./faq/new/" + Sender);
+    }
+}
+
+@* @code {
+    [CascadingParameter] public IModalService ModalService { get; set; }
     [Parameter]
     public int Id { get; set; }
     [Parameter]
@@ -88,7 +232,7 @@
         }
     }
 
-    private async void HandleValidSubmit()
+    private async Task HandleValidSubmit()
     {
         //Console.WriteLine("OnValidSubmit");
         var totalItems = await faqService.GetDuplicateCount(FaqModel.Question, faqform1.FaqModel.Id, UserSettings.YearId);
@@ -143,7 +287,7 @@
             NavigationManager.NavigateTo("./faq/index");
     }
 
-    private async void Reset()
+    private async Task Reset()
     {
         FaqModel = await faqService.GetFaqItem(Id);
     }
@@ -152,4 +296,4 @@
     {
         NavigationManager.NavigateTo("./faq/new/" + Sender);
     }
-}
+} *@

@@ -1,7 +1,7 @@
-﻿@page "/schools"
-@page "/schools/edit/{Id:int}"
+﻿@page "/schools/edit/{Id:int}"
 @using Microsoft.AspNetCore.Http;
-@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Authorization;
+@using Microsoft.EntityFrameworkCore;
 @using Syncfusion.Blazor.Navigations;
 @using EDI.Web.Shared.Modals;
 @inject AuthenticationStateProvider AuthenticationStateProvider
@@ -10,7 +10,7 @@
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JsRuntime;
 
-@inject ServiceContext dbContext;
+@inject IDbContextFactory<ServiceContext> DbFactory;
 @inject UserSettings UserSettings;
 @inject ISharedService sharedService;
 
@@ -108,128 +108,261 @@
 
     private SchoolItemViewModel SchoolModel { get; set; } = new SchoolItemViewModel();
 
-    SchoolForm schoolform1 = new SchoolForm();
+    private SchoolForm? schoolform1;
 
-    SfGrid<TeacherItemViewModel> Grid;
+    // SfGrid<TeacherItemViewModel> Grid;
 
     protected override async Task OnInitializedAsync()
     {
         if (!UserSettings.IsAuthenticated)
         {
-            NavigationManager.NavigateTo("./login");
+            NavigationManager.NavigateTo("/login");
+            return;
         }
-        else if (!UserSettings.IsAdmin)
+        if (!UserSettings.IsAdmin)
         {
-            NavigationManager.NavigateTo("./dashboard/index");
+            NavigationManager.NavigateTo("/dashboard/index");
+            return;
         }
-        else
+        if (Id <= 0)
         {
-            SchoolModel = await schoolService.GetSchoolItem(Id);
+            toastService.ShowError("Invalid school selected.");
+            NavigationManager.NavigateTo("/schools/index");
+            return;
+        }
+
+        SchoolModel = await schoolService.GetSchoolItem(Id);
+
+        if (SchoolModel == null || SchoolModel.Id <= 0)
+        {
+            toastService.ShowError("School not found.");
+            NavigationManager.NavigateTo("/schools/index");
+            return;
         }
     }
 
-    private async void HandleValidSubmit()
+    private async Task HandleValidSubmit()
     {
-        //Console.WriteLine("OnValidSubmit");
-        var totalItems = await schoolService.GetDuplicateCount(SchoolModel.SiteId, SchoolModel.SchoolNumber, schoolform1.SchoolModel.Id, UserSettings.YearId);
+        try
+        {
+            ErrorMessage = string.Empty;
+            Message = string.Empty;
 
-        if (totalItems > 0)
-        {
-            ErrorMessage = "The same School has already existed.";
-            toastService.ShowError(ErrorMessage);
-        }
-        else
-        {
-            await schoolService.UpdateSchoolAsync(schoolform1.SchoolModel);
+            // Use the model bound to the form
+            var model = SchoolModel;
+
+            // duplicate rule (keep your existing one)
+            var totalItems = await schoolService.GetDuplicateCount(
+                model.SiteId,
+                model.SchoolNumber,
+                model.Id,
+                UserSettings.YearId);
+
+            if (totalItems > 0)
+            {
+                ErrorMessage = "The same School has already existed.";
+                toastService.ShowError(ErrorMessage);
+                return;
+            }
+
+            await schoolService.UpdateSchoolAsync(model);
 
             Message = "School updated successfully.";
-
             toastService.ShowSuccess(Message);
 
-            StateHasChanged();
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Save failed: {ex.Message}";
+            toastService.ShowError(ErrorMessage);
         }
     }
 
     private void Exit()
     {
-        NavigationManager.NavigateTo("./schools/index");
+        NavigationManager.NavigateTo("/schools/index");
     }
 
-    private async void Reset()
+
+    private async Task Reset()
     {
-        SchoolModel = await schoolService.GetSchoolItem(Id);
+        try
+        {
+            SchoolModel = await schoolService.GetSchoolItem(Id);
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Reset failed: {ex.Message}");
+        }
     }
+
+
+    // private void Add()
+    // {
+    //     NavigationManager.NavigateTo("/schools/new/" + SchoolModel.SiteId);
+    // }
 
     private void Add()
     {
-        NavigationManager.NavigateTo("./schools/new/" + SchoolModel.SiteId);
+        if (SchoolModel.SiteId <= 0)
+        {
+            toastService.ShowError("Site is required before adding a school.");
+            return;
+        }
+
+        NavigationManager.NavigateTo($"/schools/new/{SchoolModel.SiteId}");
     }
 
-    private async void ResetPassword()
+    private async Task ResetPassword()
     {
-        GetTeacherList();
-
+        // Clear UI messages first
         Messages.Clear();
         ErrorMessages.Clear();
+        Message = string.Empty;
+        ErrorMessage = string.Empty;
 
-        if (Teachers.Count() > 0)
+        try
         {
-            var parameters = new ModalParameters();
+            // Load eligible teachers (has students)
+            await LoadTeachersWithStudentsAsync();
 
-            var message = "Are you sure you want to reset password for all of teachers of this school?";
+            if (Teachers.Count > 0)
+            {
+                var parameters = new ModalParameters();
+                var prompt = "Are you sure you want to reset password for all teachers of this school?";
+                parameters.Add("Message", prompt);
 
-            parameters.Add("Message", message);
-            var modal = ModalService.Show<ConfirmResetPassword>("Confirm Reset Password", parameters);
-            var result = await modal.Result;
-            ConfirmResetPasswordModalClosed(result);
+                var modal = ModalService.Show<ConfirmResetPassword>("Confirm Reset Password", parameters);
+                var result = await modal.Result;
 
+                await ConfirmResetPasswordModalClosed(result);
+            }
+            else
+            {
+                toastService.ShowError("This school does not contain any valid teacher.");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            toastService.ShowError("This school doesnot contain any valid teacher.");
+            toastService.ShowError($"Reset password failed: {ex.Message}");
         }
     }
+    // private async Task ResetPassword()
+    // {
+    //     GetTeacherList();
 
-    private void GetTeacherList()
+    //     Messages.Clear();
+    //     ErrorMessages.Clear();
+
+    //     if (Teachers.Count() > 0)
+    //     {
+    //         var parameters = new ModalParameters();
+
+    //         var message = "Are you sure you want to reset password for all of teachers of this school?";
+
+    //         parameters.Add("Message", message);
+    //         var modal = ModalService.Show<ConfirmResetPassword>("Confirm Reset Password", parameters);
+    //         var result = await modal.Result;
+    //         await ConfirmResetPasswordModalClosed(result);
+
+    //     }
+    //     else
+    //     {
+    //         toastService.ShowError("This school doesnot contain any valid teacher.");
+    //     }
+    // }
+
+    // private void GetTeacherList()
+    // {
+    //     Teachers = new List<Teacher>();
+
+    //     var teachers = dbContext.Teachers.Where(p => p.SchoolId == this.Id).ToList();
+
+    //     foreach (var teacher in teachers)
+    //     {
+    //         var students = dbContext.Children.Where(p => p.TeacherId == teacher.Id).ToList();
+
+    //         if (students.Count() > 0)
+    //         {
+    //             Teachers.Add(teacher);
+    //         }
+    //     }
+    // }
+    private async Task LoadTeachersWithStudentsAsync()
     {
         Teachers = new List<Teacher>();
 
-        var teachers = dbContext.Teachers.Where(p => p.SchoolId == this.Id).ToList();
+        await using var ctx = await DbFactory.CreateDbContextAsync();
 
-        foreach (var teacher in teachers)
-        {
-            var students = dbContext.Children.Where(p => p.TeacherId == teacher.Id).ToList();
+        var schoolId = Id;
+        var yearId = UserSettings.YearId;
 
-            if (students.Count() > 0)
-            {
-                Teachers.Add(teacher);
-            }
-        }
+        // Teachers in this school/year that have at least one child
+        Teachers = await ctx.Teachers
+            .AsNoTracking()
+            .Where(t =>
+                t.SchoolId == schoolId &&
+                t.YearId == yearId &&
+                ctx.Children.Any(c => c.TeacherId == t.Id))
+            .OrderBy(t => t.TeacherName)
+            .ToListAsync();
     }
+    // async Task ConfirmResetPasswordModalClosed(Blazored.Modal.Services.ModalResult modalResult)
+    // {
+    //     if (!modalResult.Cancelled)
+    //     {
+    //         GetTeacherList();
 
-    async void ConfirmResetPasswordModalClosed(Blazored.Modal.Services.ModalResult modalResult)
+    //         foreach (var teacher in Teachers)
+    //         {
+    //             var message = await sharedService.SendTeacherPassword(teacher);
+
+    //             if (!message.Contains("failed"))
+    //             {
+    //                 Messages.Add("Password was reset for this teacher - " + teacher.TeacherName + " successfully. An email has been sent to the teacher.");
+    //                 //toastService.ShowSuccess("Password was reset for this teacher - " + teacher.TeacherName + " successfully. An email has been sent to the teacher.");
+    //             }
+    //             else
+    //             {
+    //                 ErrorMessages.Add("Password reset failed - " + teacher.TeacherName + ": " + message);
+    //                 //toastService.ShowError("Password reset failed - " + teacher.TeacherName + ".");
+    //             }
+
+    //             StateHasChanged();
+    //         }
+    //     }
+    // }
+    private async Task ConfirmResetPasswordModalClosed(Blazored.Modal.Services.ModalResult modalResult)
     {
-        if (!modalResult.Cancelled)
-        {
-            GetTeacherList();
+        if (modalResult.Cancelled)
+            return;
 
-            foreach (var teacher in Teachers)
+        // optional refresh
+        await LoadTeachersWithStudentsAsync();
+
+        foreach (var teacher in Teachers)
+        {
+            try
             {
                 var message = await sharedService.SendTeacherPassword(teacher);
 
-                if (!message.Contains("failed"))
+                if (!message.Contains("failed", StringComparison.OrdinalIgnoreCase))
                 {
-                    Messages.Add("Password was reset for this teacher - " + teacher.TeacherName + " successfully. An email has been sent to the teacher.");
-                    //toastService.ShowSuccess("Password was reset for this teacher - " + teacher.TeacherName + " successfully. An email has been sent to the teacher.");
+                    Messages.Add($"Password was reset for this teacher - {teacher.TeacherName} successfully. An email has been sent to the teacher.");
                 }
                 else
                 {
-                    ErrorMessages.Add("Password reset failed - " + teacher.TeacherName + ": " + message);
-                    //toastService.ShowError("Password reset failed - " + teacher.TeacherName + ".");
+                    ErrorMessages.Add($"Password reset failed - {teacher.TeacherName}: {message}");
                 }
-
-                StateHasChanged();
+            }
+            catch (Exception ex)
+            {
+                ErrorMessages.Add($"Password reset failed - {teacher.TeacherName}: {ex.Message}");
             }
         }
+
+        await InvokeAsync(StateHasChanged);
     }
 }

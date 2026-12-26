@@ -1,21 +1,26 @@
-﻿@page "/Sites/index"
+﻿@page "/sites"
+@page "/sites/index"
 @using EDI.Web.Shared.Modals;
 @using Microsoft.AspNetCore.Http;
 @using Microsoft.AspNetCore.Components.Authorization;
+@using Microsoft.EntityFrameworkCore
 @using System.Linq.Dynamic.Core
+@using StackExchange.Profiling
+
 @inject AuthenticationStateProvider AuthenticationStateProvider;
 @inject IToastService toastService;
 @inject ISiteService siteService;
 @inject NavigationManager NavigationManager;
 @inject IJSRuntime JsRuntime;
-@inject ServiceContext dbContext;
+@inject IDbContextFactory<ServiceContext> DbFactory;
 @inject AppIdentityDbContext identityContext;
 
 @inject UserSettings UserSettings;
 
 <div class="row">
     <div class="col-md-12">
-        <div class="card" style="box-shadow: 0 8px 32px rgba(77,101,117,0.35);border-radius: 12px;border-color: transparent;margin-top: 95px;margin-left:30px;">
+        @* <div class="card" style="box-shadow: 0 8px 32px rgba(77,101,117,0.35);border-radius: 12px;border-color: transparent;margin-top: 95px;margin-left:30px;"> *@
+        <div class="card page-card">
             <div class="card-header">
                 <strong>Sites Management</strong>
                 <div class="pull-right">
@@ -31,11 +36,12 @@
                 }
                 else
                 {
-                    <SfGrid ID="GridSite" @ref="Grid" DataSource="@sites" AllowPaging="true" AllowSorting="true" AllowFiltering="true" AllowGrouping="true" AllowResizing="true" ShowColumnMenu="true" Toolbar="@(new List<string>() { "Add", "Edit", "Delete", "ExcelExport", "CsvExport", "Search" })" AllowExcelExport="true" AllowPdfExport="true">
+                    <SfGrid ID="GridSite" @ref="Grid" DataSource="@sites" AllowPaging="false" AllowSorting="true" AllowFiltering="false" AllowGrouping="false" AllowResizing="true" ShowColumnMenu="false" Toolbar="@(new List<string>() { "Add", "Edit", "Delete", "ExcelExport", "CsvExport", "Search" })" AllowExcelExport="true" AllowPdfExport="true">
                         <GridEditSettings AllowAdding="true" AllowEditing="true" AllowDeleting="true" ShowDeleteConfirmDialog="false"></GridEditSettings>
                         <GridEvents OnToolbarClick="ToolbarClick" RowSelected="RowSelect" OnRecordDoubleClick="RecordDoubleClickHandler" TValue="SiteItemViewModel"></GridEvents>
                         <GridFilterSettings Type="Syncfusion.Blazor.Grids.FilterType.Menu"></GridFilterSettings>
-                        <GridPageSettings PageSize="20" PageSizes="true"></GridPageSettings>
+                        <GridPageSettings PageSize="20" PageSizes="false"></GridPageSettings>
+                        <GridSelectionSettings Type="SelectionType.Single" Mode="Syncfusion.Blazor.Grids.SelectionMode.Row" />
                         <GridSortSettings>
                             <GridSortColumns>
                                 <GridSortColumn Field="SiteNumber" Direction="SortDirection.Ascending"></GridSortColumn>
@@ -65,49 +71,51 @@
 
     SfGrid<SiteItemViewModel> Grid;
 
-    IEnumerable<SiteItemViewModel> sites;
+    //IEnumerable<SiteItemViewModel> sites;
+    private List<SiteItemViewModel> sites;
 
     protected override async Task OnInitializedAsync()
     {
-        if (!UserSettings.IsAuthenticated)
+        using (MiniProfiler.Current.Step("Sites: OnInitializedAsync"))
         {
-            NavigationManager.NavigateTo("./login");
-        }
-        else if (!UserSettings.IsAdmin)
-        {
-            NavigationManager.NavigateTo("./dashboard/index");
-        }
-        else
-        {
-            var predicate = "p => p.YearId == " + UserSettings.YearId;
-            var allsites = await Task.FromResult(dbContext.Sites.Where(predicate).Include(s => s.Schools).Include(c => c.Coordinator).OrderBy(p => p.SiteNumber).ToList());
-
-            List<SiteItemViewModel> sivm = new List<SiteItemViewModel>();
-
-            foreach (var site in allsites)
+            if (!UserSettings.IsAuthenticated)
             {
-                var asite = new SiteItemViewModel();
-
-                asite.Id = site.Id;
-                asite.SiteName = site.SiteName;
-                //asite.Schools = dbContext.Schools.Where(p => p.SiteId == site.Id).Count();
-                asite.Schools = site.Schools.Count();
-                asite.SiteNumber = site.SiteNumber;
-                asite.IsTestSite = site.IsTestSite;
-                asite.Description = site.Description;
-                if(site.CoordinatorId.HasValue)
-                {
-                    //var coordinator = dbContext.Coordinators.Where(p => p.Id == site.CoordinatorId).FirstOrDefault();
-                    //asite.CoordinatorName = coordinator.CoordinatorName;
-                    asite.CoordinatorName = site.Coordinator.CoordinatorName;
-                }
-
-                sivm.Add(asite);
+                NavigationManager.NavigateTo("./login");
             }
+            else if (!UserSettings.IsAdmin)
+            {
+                NavigationManager.NavigateTo("./dashboard/index");
+            }
+            else
+            {
+                using (MiniProfiler.Current.Step("Sites: LoadSites"))
+                {                    
+                    await using var ctx = await DbFactory.CreateDbContextAsync();
+                    var yearId = UserSettings.YearId;
 
-            this.rowid = 0;
+                    var sivm = await ctx.Sites
+                        .AsNoTracking()
+                        .Where(s => s.YearId == yearId)
+                        .OrderBy(s => s.SiteNumber)
+                        .Select(s => new SiteItemViewModel
+                            {
+                                Id = s.Id,
+                                SiteName = s.SiteName,
+                                SiteNumber = s.SiteNumber,
+                                IsTestSite = s.IsTestSite,
+                                Description = s.Description,
 
-            sites = sivm;
+                                Schools = s.Schools.Count(),
+
+                                CoordinatorName = s.CoordinatorId != null
+                                    ? s.Coordinator.CoordinatorName
+                                    : null
+                            })
+                        .ToListAsync();
+
+                    sites = sivm;
+            }
+            }
         }
     }
 
@@ -118,61 +126,91 @@
         rowid = args.Data.Id;
     }
 
-    public async void ToolbarClick(Syncfusion.Blazor.Navigations.ClickEventArgs args)
-    {
-        if (args.Item.Id == "GridSite_pdfexport")
-        {
-            await this.Grid.ExportToPdfAsync();
-        }
-        if (args.Item.Id == "GridSite_excelexport")
-        {
-            await this.Grid.ExportToExcelAsync();
-        }
-        if (args.Item.Id == "GridSite_csvexport")
-        {
-            await this.Grid.ExportToCsvAsync();
-        }
-        if (args.Item.Id == "GridSite_add")
-        {
-            NavigationManager.NavigateTo("./sites/new");
-            //NewInvoice();
-        }
-        if (args.Item.Id == "GridSite_edit")
-        {
-            NavigationManager.NavigateTo("./sites/edit/" + this.rowid);
-        }
-        if (args.Item.Id == "GridSite_delete")
-        {
-            var modal = ModalService.Show<ConfirmDelete>("Confirm Delete");
-            var result = await modal.Result;
-            ConfirmDeleteModalClosed(result);
-        }
-    }
 
-    async void ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
+    public async Task ToolbarClick(Syncfusion.Blazor.Navigations.ClickEventArgs args)
     {
-        if (!modalResult.Cancelled)
+        try
         {
-            await siteService.DeleteSiteAsync(this.rowid);
-
-            var tmp = new List<SiteItemViewModel>();
-            foreach (var item in sites)
+            if (args.Item.Id == "GridSite_pdfexport")
+                await Grid.ExportToPdfAsync();
+            else if (args.Item.Id == "GridSite_excelexport")
+                await Grid.ExportToExcelAsync();
+            else if (args.Item.Id == "GridSite_csvexport")
+                await Grid.ExportToCsvAsync();
+            else if (args.Item.Id == "GridSite_add")
+                NavigationManager.NavigateTo("/sites/new");
+            else if (args.Item.Id == "GridSite_edit")
             {
-                if (item.Id != rowid)
-                    tmp.Add(item);
+                if (rowid <= 0)
+                {
+                    toastService.ShowError("Please select a site to edit.");
+                    return;
+                }
+
+                NavigationManager.NavigateTo($"/sites/edit/{rowid}");
             }
-            this.sites = tmp;
-            this.rowid = 0;
+            else if (args.Item.Id == "GridSite_delete")
+            {
+                if (rowid <= 0)
+                {
+                    toastService.ShowError("Please select a site to delete.");
+                    return;
+                }
 
-            //this.Grid.Refresh();
-            StateHasChanged();
+                var modal = ModalService.Show<ConfirmDelete>("Confirm Delete");
+                var result = await modal.Result;
+                await ConfirmDeleteModalClosed(result);
+            }
         }
-
-        //*Modal.OnClose -= ConfirmDeleteModalClosed;
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Toolbar action failed: {ex.Message}");
+        }
     }
 
-    private void RecordDoubleClickHandler(RecordDoubleClickEventArgs<SiteItemViewModel> args)
+    private async Task ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
     {
-        NavigationManager.NavigateTo("./sites/edit/" + this.rowid);
+        if (modalResult.Cancelled)
+            return;
+
+        try
+        {
+            await siteService.DeleteSiteAsync(rowid);
+
+            sites = sites.Where(s => s.Id != rowid).ToList();
+            rowid = 0;
+
+            toastService.ShowSuccess("Site deleted successfully.");
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Delete failed: {ex.Message}");
+        }
     }
+
+
+
+    private Task RecordDoubleClickHandler(RecordDoubleClickEventArgs<SiteItemViewModel> args)
+    {
+        try
+        {
+            var siteId = args?.RowData?.Id ?? 0;
+            if (siteId <= 0)
+            {
+                toastService.ShowError("Please select a site.");
+                return Task.CompletedTask;
+            }
+
+            // Use absolute path (more reliable than "./")
+            NavigationManager.NavigateTo($"/sites/edit/{siteId}");
+            return Task.CompletedTask;
+        }
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Open failed: {ex.Message}");
+            return Task.CompletedTask;
+        }
+    }
+
 }

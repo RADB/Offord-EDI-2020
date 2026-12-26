@@ -1,10 +1,10 @@
 ﻿@using Syncfusion.Blazor.Buttons
-@inject ISharedService sharedService
-@inject ServiceContext dbContext;
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<ServiceContext> DbFactory
 
 @inject UserSettings UserSettings;
 
-@if (ShowHeader)
+@* @if (ShowHeader)
 {
     <div class="form-group row">
         <label class="col-md-4 col-form-label" for="AllProvinces">Provinces: </label>
@@ -18,55 +18,125 @@
             <SfCheckBox Label="@option.English" LabelPosition="LabelPosition.After" @onchange="@((ev) => CheckBoxValueChange(ev, option.English))" Checked=@ProvinceConfigModel.GetType().GetProperty((option.English).Replace(" ", "")).GetValue(ProvinceConfigModel).Equals(true) CssClass="e-info"></SfCheckBox>
         </div>
     }
+</div> *@
+@if (ShowHeader)
+{
+    <div class="form-group row">
+        <label class="col-md-4 col-form-label" for="AllProvinces">Provinces: </label>
+    </div>
+}
+
+<div class="form-group row">
+    @if (AllProvinces == null || !AllProvinces.Any())
+    {
+        <div class="col-md-12"><em>Loading…</em></div>
+    }
+    else
+    {
+        @foreach (var option in AllProvinces)
+        {
+            if (option == null || string.IsNullOrWhiteSpace(option.English))
+                continue;
+
+            var propName = option.English.Replace(" ", "");
+
+            <div class="input-group col-md-2">
+                <SfCheckBox Label="@option.English"
+                            LabelPosition="LabelPosition.After"
+                            @onchange="@((ev) => CheckBoxValueChange(ev, option.English))"
+                            Checked="@GetProvinceChecked(propName)"
+                            CssClass="e-info">
+                </SfCheckBox>
+            </div>
+        }
+    }
 </div>
 
 @code {
-    [Parameter]
-    public BaseModelProvince ProvinceConfigModel { get; set; }
-    [Parameter]
-    public bool ShowHeader { get; set; } = true;
+    [Parameter] public BaseModelProvince ProvinceConfigModel { get; set; }
+    [Parameter] public bool ShowHeader { get; set; } = true;
 
-    IEnumerable<ProvinceItemViewModel> AllProvinces { get; set; }
+    private List<ProvinceItemViewModel> AllProvinces { get; set; } = new();
+
+    // Cache ProvinceConfigModel properties to avoid repeated reflection
+    private readonly Dictionary<string, System.Reflection.PropertyInfo> _provinceProps =
+        new(StringComparer.OrdinalIgnoreCase);
 
     protected override async Task OnInitializedAsync()
     {
-        var countryidusa = 0;// dbContext.Countries.Where(p => p.English == "United States").FirstOrDefault().Id;
-        var countryidcad = dbContext.Countries.Where(p => p.English == "Canada").FirstOrDefault().Id;
-        var countryidbarb = 0;// dbContext.Countries.Where(p => p.English == "Barbados").FirstOrDefault().Id;
-                              //var allprovinces = await Task.FromResult(dbContext.Provinces.Where(p => p.CountryID == countryidusa || p.CountryID == countryidcad || p.CountryID == countryidbarb).OrderBy(p => p.CountryID).OrderBy(p => p.English).ToList());
-        var allprovinces = await Task.FromResult(dbContext.Provinces.Where(p => p.YearId == UserSettings.YearId && p.EDICode >= 0).OrderBy(p => p.CountryID).OrderBy(p => p.English).ToList());
+        // Cache ProvinceConfigModel properties once
+        CacheProvinceProperties();
 
-        List<ProvinceItemViewModel> sivm = new List<ProvinceItemViewModel>();
-
-        foreach (var province in allprovinces)
-        {
-            var aprovince = new ProvinceItemViewModel();
-
-            aprovince.Id = province.Id;
-            aprovince.Code = province.Code;
-            aprovince.EDICode = province.EDICode;
-            aprovince.English = province.English;
-            aprovince.French = province.French;
-            aprovince.CountryID = province.CountryID;
-
-            var country = dbContext.Countries.Where(p => p.Id == province.CountryID).FirstOrDefault();
-            aprovince.Country = country.English;
-
-            sivm.Add(aprovince);
-        }
-
-        AllProvinces = sivm;
+        await LoadProvincesAsync();
     }
 
-    private void CheckBoxValueChange(Microsoft.AspNetCore.Components.ChangeEventArgs e, string name)
+    private void CacheProvinceProperties()
     {
-        string selectedString = e.Value.ToString();
+        if (ProvinceConfigModel == null) return;
 
-        ProvinceConfigModel.GetType().GetProperty((name).Replace(" ", "")).SetValue(ProvinceConfigModel, false);
-
-        if (bool.TryParse(selectedString, out bool value))
+        _provinceProps.Clear();
+        foreach (var p in ProvinceConfigModel.GetType().GetProperties())
         {
-            ProvinceConfigModel.GetType().GetProperty((name).Replace(" ", "")).SetValue(ProvinceConfigModel, value);
+            _provinceProps[p.Name] = p;
+        }
+    }
+
+    private async Task LoadProvincesAsync()
+    {
+        await using var ctx = await DbFactory.CreateDbContextAsync();
+        var yearId = UserSettings.YearId;
+
+        // Single query, no N+1:
+        // Provinces joined to Countries to get Country name
+        AllProvinces = await (
+            from p in ctx.Provinces.AsNoTracking()
+            join c in ctx.Countries.AsNoTracking()
+                on p.CountryID equals c.Id
+            where p.YearId == yearId
+                  // Use the right condition for your schema:
+                  // if EDICode is nullable, use != null
+                  && p.EDICode != null
+                  && c.YearId == yearId
+            orderby p.CountryID, p.English
+            select new ProvinceItemViewModel
+                {
+                    Id = p.Id,
+                    Code = p.Code,
+                    EDICode = p.EDICode,
+                    English = p.English,
+                    French = p.French,
+                    CountryID = p.CountryID,
+                    Country = c.English
+                }
+        ).ToListAsync();
+    }
+
+    private bool GetProvinceChecked(string propName)
+    {
+        if (ProvinceConfigModel == null) return false;
+
+        // property names are "Ontario", "BritishColumbia", etc.
+        if (!_provinceProps.TryGetValue(propName, out var prop))
+            return false;
+
+        var val = prop.GetValue(ProvinceConfigModel);
+
+        // Handles bool and bool? safely
+        return val is bool b && b;
+    }
+
+    private void CheckBoxValueChange(ChangeEventArgs e, string name)
+    {
+        if (ProvinceConfigModel == null) return;
+
+        var propName = name.Replace(" ", "");
+
+        if (!_provinceProps.TryGetValue(propName, out var prop))
+            return;
+
+        if (bool.TryParse(e.Value?.ToString(), out var value))
+        {
+            prop.SetValue(ProvinceConfigModel, value);
         }
     }
 }

@@ -1,25 +1,30 @@
 ﻿using EDI.ApplicationCore.Entities;
 using EDI.ApplicationCore.Interfaces;
 using EDI.ApplicationCore.Specifications;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
 using System;
 using System.Threading.Tasks;
 using Ardalis.GuardClauses;
 using EDI.Web.Models;
 using EDI.Web.Interfaces;
-using Microsoft.Extensions.Options;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Identity;
-using EDI.Infrastructure.Interfaces;
+
 using Serilog;
 using EDI.Web.Lib;
-using Microsoft.Extensions.Hosting;
-using Microsoft.AspNetCore.Components.Authorization;
 using EDI.Web.Extensions;
 using EDI.Infrastructure.Identity;
+using EDI.Infrastructure.Interfaces;
 using EDI.Infrastructure.Data;
 using System.Linq;
 using System.Linq.Dynamic.Core;
+using NuGet.DependencyResolver;
 
 namespace EDI.Web.Services
 {
@@ -33,7 +38,8 @@ namespace EDI.Web.Services
         private readonly IAsyncIdentityRepository _accountRepository;
         private readonly IAsyncRepository<QuestionnairesDataTeacherProfile> _profileRepository;
         private IHostEnvironment _hostingEnvironment;
-        private readonly ServiceContext _dbContext;
+        //private readonly ServiceContext _dbContext;
+        private readonly IDbContextFactory<ServiceContext> _dbFactory;
         private readonly AppIdentityDbContext _identityContext;
         private readonly UserManager<EDIApplicationUser> _userManager;
         private UserSettings _userSettings { get; set; }
@@ -52,7 +58,8 @@ namespace EDI.Web.Services
             IHostEnvironment hostingEnvironment,
             IHttpContextAccessor httpContextAccessor,
             AuthenticationStateProvider authenticationStateProvider,
-            ServiceContext dbContext,
+            //ServiceContext dbContext,
+            IDbContextFactory<ServiceContext> dbFactory,
             AppIdentityDbContext identityContext,
             ISharedService sharedService,
             UserSettings UserSettings,
@@ -65,7 +72,8 @@ namespace EDI.Web.Services
             _profileRepository = profileRepository;
             _hostingEnvironment = hostingEnvironment;
             _userManager = userManager;
-            _dbContext = dbContext;
+            //_dbContext = dbContext;
+            _dbFactory = dbFactory;
             _identityContext = identityContext;
             _authenticationStateProvider = authenticationStateProvider;
             _sharedService = sharedService;
@@ -98,22 +106,50 @@ namespace EDI.Web.Services
 
             try
             {
-                var _teacher = await _teacherRepository.GetByIdAsync(id);
+                var teacher = await _teacherRepository.GetByIdAsync(id);
 
-                Guard.Against.NullTeacher(id, _teacher);
+                Guard.Against.NullTeacher(id, teacher);
 
-                var teacherprofile = _dbContext.QuestionnairesDataTeacherProfiles.Where(p => p.TeacherId == _teacher.Id && p.YearId == _userSettings.YearId).FirstOrDefault();
+                //var teacherprofile = _dbContext.QuestionnairesDataTeacherProfiles.Where(p => p.TeacherId == _teacher.Id && p.YearId == _userSettings.YearId).FirstOrDefault();
 
-                var teacherstatus = _dbContext.TeacherStatuses.Where(p => p.English == "In Progress").FirstOrDefault();
+                //var teacherstatus = _dbContext.TeacherStatuses.Where(p => p.English == "In Progress").FirstOrDefault();
 
-                if(teacherprofile.IsComplete)
-                    teacherstatus = _dbContext.TeacherStatuses.Where(p => p.English == "Complete").FirstOrDefault();
+                //if(teacherprofile.IsComplete)
+                //    teacherstatus = _dbContext.TeacherStatuses.Where(p => p.English == "Complete").FirstOrDefault();
 
-                _teacher.TeacherStatusId = teacherstatus.Id;
-                _teacher.ModifiedDate = DateTime.Now;
-                _teacher.ModifiedBy = _userSettings.UserName;
+                //_teacher.TeacherStatusId = teacherstatus.Id;
+                //_teacher.ModifiedDate = DateTime.Now;
+                //_teacher.ModifiedBy = _userSettings.UserName;
 
-                await _teacherRepository.UpdateAsync(_teacher);
+                //await _teacherRepository.UpdateAsync(_teacher);
+
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
+
+                // Read profile completion (no tracking)
+                var profileIsComplete = await ctx.QuestionnairesDataTeacherProfiles
+                .AsNoTracking()
+                    .Where(p => p.TeacherId == teacher.Id && p.YearId == _userSettings.YearId)
+                    .Select(p => (bool?)p.IsComplete)
+                    .FirstOrDefaultAsync() ?? false;
+
+                // Pick status based on completion
+                var desiredStatusEnglish = profileIsComplete ? "Complete" : "In Progress";
+
+                var statusId = await ctx.TeacherStatuses
+                    .AsNoTracking()
+                    .Where(s => s.English == desiredStatusEnglish)
+                    .Select(s => s.Id)
+                    .FirstOrDefaultAsync();
+
+                if (statusId == 0)
+                    throw new InvalidOperationException($"TeacherStatus '{desiredStatusEnglish}' not found.");
+
+                teacher.TeacherStatusId = statusId;
+                teacher.ModifiedDate = DateTime.Now;
+                teacher.ModifiedBy = _userSettings.UserName;
+
+                await _teacherRepository.UpdateAsync(teacher);
+
             }
             catch (Exception ex)
             {
@@ -121,123 +157,177 @@ namespace EDI.Web.Services
             }
         }
 
-        public async Task UpdateTeacherAsync(TeacherItemViewModel teacher)
+
+        public async Task UpdateTeacherAsync(TeacherItemViewModel teacherVm)
         {
-            
             _sharedService.WriteLogs("UpdateTeacherAsync started by:" + _userSettings.UserName, true);
 
             try
             {
-                var _teacher = await _teacherRepository.GetByIdAsync(teacher.Id);
+                var teacher = await _teacherRepository.GetByIdAsync(teacherVm.Id);
+                Guard.Against.NullTeacher(teacherVm.Id, teacher);
 
-                Guard.Against.NullTeacher(teacher.Id, _teacher);
+                // Normalize for comparison
+                var newEmail = (teacherVm.Email ?? "").Trim();
+                var oldEmail = (teacher.Email ?? "").Trim();
 
-                _teacher.TeacherNumber = teacher.TeacherNumber;
-                _teacher.SchoolId = teacher.SchoolId.Value;
-                _teacher.YearId = teacher.YearId;
-                _teacher.TeacherName = teacher.TeacherName;
-                _teacher.Email = teacher.Email;
-                _teacher.PhoneNumber = teacher.PhoneNumber;
-                _teacher.TeacherStatusId = teacher.TeacherStatusId;
-                _teacher.ModifiedDate = DateTime.Now;
-                _teacher.ModifiedBy = _userSettings.UserName;
+                // 1) If email changed, update Identity user first
+                if (!string.Equals(oldEmail, newEmail, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.IsNullOrWhiteSpace(teacher.UserId))
+                        throw new InvalidOperationException("Teacher.UserId is missing; cannot update identity user email.");
 
-                await _teacherRepository.UpdateAsync(_teacher);
+                    // Load identity user using UserManager
+                    var user = await _userManager.FindByIdAsync(teacher.UserId);
+                    if (user == null)
+                        throw new InvalidOperationException("Identity user not found for this teacher.");
+
+                    // Optional: check if email already exists for another user
+                    var existingByEmail = await _userManager.FindByEmailAsync(newEmail);
+                    if (existingByEmail != null && existingByEmail.Id != user.Id)
+                        throw new InvalidOperationException("That email is already in use by another account.");
+
+                    // Update email + username (your app uses email as username)
+                    var setEmailResult = await _userManager.SetEmailAsync(user, newEmail);
+                    if (!setEmailResult.Succeeded)
+                        throw new InvalidOperationException("Failed to update identity email: " +
+                            string.Join("; ", setEmailResult.Errors.Select(e => e.Description)));
+
+                    var setUserNameResult = await _userManager.SetUserNameAsync(user, newEmail);
+                    if (!setUserNameResult.Succeeded)
+                        throw new InvalidOperationException("Failed to update identity username: " +
+                            string.Join("; ", setUserNameResult.Errors.Select(e => e.Description)));
+
+                    // Optional but often good practice when changing identity fields
+                    // This forces revalidation of auth cookies/tokens if applicable
+                    await _userManager.UpdateSecurityStampAsync(user);
+                }
+
+                // 2) Update teacher row in Service DB
+                teacher.TeacherNumber = teacherVm.TeacherNumber;
+                teacher.SchoolId = teacherVm.SchoolId.Value;
+                teacher.YearId = teacherVm.YearId;
+                teacher.TeacherName = teacherVm.TeacherName;
+                teacher.Email = newEmail; // use normalized
+                teacher.PhoneNumber = teacherVm.PhoneNumber;
+                teacher.TeacherStatusId = teacherVm.TeacherStatusId;
+                teacher.ModifiedDate = DateTime.Now;
+                teacher.ModifiedBy = _userSettings.UserName;
+
+                await _teacherRepository.UpdateAsync(teacher);
             }
             catch (Exception ex)
             {
-                _sharedService.WriteLogs("UpdateTeacherAsync failed:" + ex.Message, false);
+                _sharedService.WriteLogs("UpdateTeacherAsync failed:" + ex, false);
+                throw; // strongly recommend rethrowing so UI can show the real error
             }
         }
 
-        public async Task<int> CreateTeacherAsync(TeacherItemViewModel teacher)
+        public async Task<int> CreateTeacherAsync(TeacherItemViewModel teacherVM)
         {
             
             _sharedService.WriteLogs("CreateTeacherAsync started by:" + _userSettings.UserName, true);
 
             try
             {
-                var _teacher = new Teacher();
 
-                var user = _identityContext.Users.Where(p => p.UserName == teacher.Email).FirstOrDefault();
-                string userid = string.Empty;
-
+                // 1) Ensure Identity user exists
+                var user = await _userManager.FindByNameAsync(teacherVM.Email);
                 if (user == null)
                 {
-                    try
+                    var (first, last) = SplitName(teacherVM.TeacherName);
+
+                    user = new EDIApplicationUser
                     {
-                        string[] names = teacher.TeacherName.Split(' ');
-                        string firstname = names[0];
-                        string lastname = names[1];
+                        UserName = teacherVM.Email,
+                        Email = teacherVM.Email,
+                        FirstName = first,
+                        LastName = last
+                    };
 
-                        var newuser = new EDIApplicationUser
-                        {
-                            UserName = teacher.Email,
-                            Email = teacher.Email,
-                            FirstName = firstname,
-                            LastName = lastname
-                        };
-                        var result = await _userManager.CreateAsync(newuser);
+                    var createResult = await _userManager.CreateAsync(user);
+                    if (!createResult.Succeeded)
+                        throw new InvalidOperationException("Failed to create user: " + string.Join("; ", createResult.Errors.Select(e => e.Description)));
 
-                        var role = _identityContext.Roles.Where(p => p.Name == "Teacher").FirstOrDefault();
-
-                        await _userManager.AddToRoleAsync(newuser, role.Name);
-
-                        userid = newuser.Id;
-                    }
-                    catch (Exception ex)
-                    {
-                        _sharedService.WriteLogs("CreateTeacherAsync failed:" + ex.Message, false);
-                    }
+                    await _userManager.AddToRoleAsync(user, "Teacher");
                 }
-                else
+
+                // 2) Create Teacher entity
+                var teacher = new Teacher
                 {
-                    userid = user.Id;
-                }
+                    UserId = user.Id,
+                    TeacherNumber = teacherVM.TeacherNumber,
+                    SchoolId = teacherVM.SchoolId.Value,
+                    YearId = teacherVM.YearId,
+                    TeacherName = teacherVM.TeacherName,
+                    Email = teacherVM.Email,
+                    PhoneNumber = teacherVM.PhoneNumber,
+                    TeacherStatusId = teacherVM.TeacherStatusId,
+                    CreatedDate = DateTime.Now,
+                    CreatedBy = _userSettings.UserName,
+                    ModifiedDate = DateTime.Now,
+                    ModifiedBy = _userSettings.UserName
+                };
 
-                _teacher.UserId = userid;
-                _teacher.TeacherNumber = teacher.TeacherNumber;
-                _teacher.SchoolId = teacher.SchoolId.Value;
-                _teacher.YearId = teacher.YearId;
-                _teacher.TeacherName = teacher.TeacherName;
-                _teacher.Email = teacher.Email;
-                _teacher.PhoneNumber = teacher.PhoneNumber;
-                _teacher.TeacherStatusId = teacher.TeacherStatusId;
-                _teacher.CreatedDate = DateTime.Now;
-                _teacher.CreatedBy = _userSettings.UserName;
-                _teacher.ModifiedDate = DateTime.Now;
-                _teacher.ModifiedBy = _userSettings.UserName;
+                await _teacherRepository.AddAsync(teacher);
 
-                await _teacherRepository.AddAsync(_teacher);
 
-                var school = _dbContext.Schools.Where(p => p.Id == teacher.SchoolId.Value).FirstOrDefault();
-                var province = _dbContext.Provinces.Where( p => p.Id == school.ProvinceId).FirstOrDefault();
+                // 3) Determine province flag and questionnaire for Teacher Feedback
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
 
-                var provinceid = province.Id;
-                var provincename = province.English.Replace(" ", "");
+                var provinceEnglishNoSpaces = await ctx.Schools
+                    .AsNoTracking()
+                    .Where(s => s.Id == teacher.SchoolId)
+                    .Select(s => s.Province.English.Replace(" ", ""))
+                    .FirstOrDefaultAsync();
 
-                var predicateTeacher = "p => p." + provincename + ".Value && p.YearId == " + teacher.YearId + " && p.QuestionnaireName == \"Teacher Feedback\"";
+                if (string.IsNullOrWhiteSpace(provinceEnglishNoSpaces))
+                    throw new InvalidOperationException("Could not resolve province for teacher's school.");
 
-                var questionnaireTeacher = _dbContext.Questionnaires.Where(predicateTeacher).FirstOrDefault();
+                // Replace Dynamic LINQ with EF.Property<bool?>
+                var questionnaireId = await ctx.Questionnaires
+                    .AsNoTracking()
+                    .Where(q => q.YearId == teacher.YearId &&
+                                q.QuestionnaireName == "Teacher Feedback" &&
+                                EF.Property<bool?>(q, provinceEnglishNoSpaces) == true)
+                    .Select(q => q.Id)
+                    .FirstOrDefaultAsync();
 
-                var _QuestionnairesDataTeacherProfile = new QuestionnairesDataTeacherProfile();
-                _QuestionnairesDataTeacherProfile.TeacherId = _teacher.Id;
-                _QuestionnairesDataTeacherProfile.YearId = teacher.YearId;
-                _QuestionnairesDataTeacherProfile.QuestionnaireId = questionnaireTeacher.Id;
-                _QuestionnairesDataTeacherProfile.CreatedDate = DateTime.Now;
-                _QuestionnairesDataTeacherProfile.CreatedBy = _userSettings.UserName;
-                _QuestionnairesDataTeacherProfile.ModifiedDate = DateTime.Now;
-                _QuestionnairesDataTeacherProfile.ModifiedBy = _userSettings.UserName;
+                if (questionnaireId == 0)
+                    throw new InvalidOperationException("Teacher Feedback questionnaire not found for province/year.");
 
-                await _profileRepository.AddAsync(_QuestionnairesDataTeacherProfile);
+                // 4) Create teacher profile row
+                var profile = new QuestionnairesDataTeacherProfile
+                {
+                    TeacherId = teacher.Id,
+                    YearId = teacher.YearId,
+                    QuestionnaireId = questionnaireId,
+                    CreatedDate = DateTime.Now,
+                    CreatedBy = _userSettings.UserName,
+                    ModifiedDate = DateTime.Now,
+                    ModifiedBy = _userSettings.UserName
+                };
 
-                return _teacher.Id;
+                await _profileRepository.AddAsync(profile);
+
+                return teacher.Id;
             }
             catch (Exception ex)
             {
-                _sharedService.WriteLogs("CreateTeacherAsync failed:" + ex.Message, false);
+                _sharedService.WriteLogs("CreateTeacherAsync failed: " + ex, false);
                 return 0;
             }
+        }
+
+
+        private static (string first, string last) SplitName(string fullName)
+        {
+            if (string.IsNullOrWhiteSpace(fullName))
+                return ("", "");
+
+            var parts = fullName.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 1) return (parts[0], "");
+            return (parts[0], string.Join(' ', parts.Skip(1)));
         }
 
         public async Task<TeacherItemViewModel> GetTeacherItem(int teacherId)
@@ -245,41 +335,45 @@ namespace EDI.Web.Services
             
             _sharedService.WriteLogs("GetTeacherItem started by:" + _userSettings.UserName, true);
 
+
             try
             {
-                var teacher = await _teacherRepository.GetByIdAsync(teacherId);
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
 
-                Guard.Against.NullTeacher(teacherId, teacher);
+                var vm = await ctx.Teachers
+                    .AsNoTracking()
+                    .Where(t => t.Id == teacherId)
+                    .Select(t => new TeacherItemViewModel
+                    {
+                        Id = t.Id,
+                        UserId = t.UserId,
+                        TeacherNumber = t.TeacherNumber,
+                        SchoolId = t.SchoolId,
+                        SiteId = t.School.SiteId,
+                        YearId = t.YearId,
+                        TeacherName = t.TeacherName,
+                        Email = t.Email,
+                        PhoneNumber = t.PhoneNumber,
+                        TeacherStatusId = t.TeacherStatusId,
+                        CreatedDate = t.CreatedDate,
+                        CreatedBy = t.CreatedBy,
+                        ModifiedDate = t.ModifiedDate,
+                        ModifiedBy = t.ModifiedBy
+                    })
+                    .FirstOrDefaultAsync();
 
-                var vm = new TeacherItemViewModel()
-                {
-                    Id = teacher.Id,
-                    UserId = teacher.UserId,
-                    TeacherNumber = teacher.TeacherNumber,
-                    SchoolId = teacher.SchoolId,
-                    SiteId = _dbContext.Schools.Where(s => s.Id == teacher.SchoolId).Select(s=>s.SiteId).FirstOrDefault(),
-                    YearId = teacher.YearId,
-                    TeacherName = teacher.TeacherName,
-                    Email = teacher.Email,
-                    PhoneNumber = teacher.PhoneNumber,
-                    TeacherStatusId = teacher.TeacherStatusId,
-                    CreatedDate = teacher.CreatedDate,
-                    CreatedBy = teacher.CreatedBy,
-                    ModifiedDate = teacher.ModifiedDate,
-                    ModifiedBy = teacher.ModifiedBy
-                };
+                if (vm == null)
+                    throw new InvalidOperationException("Teacher not found.");
 
                 return vm;
             }
             catch (Exception ex)
             {
-                _sharedService.WriteLogs("GetTeacherItem failed:" + ex.Message, false);
-
-                var vm = new TeacherItemViewModel();
-
-                return vm;
+                _sharedService.WriteLogs("GetTeacherItem failed: " + ex, false);
+                return new TeacherItemViewModel();
             }
         }
+
 
         public async Task<int> GetDuplicateCount(int schoolid, string teachernumber, int yearid)
         {
@@ -361,44 +455,50 @@ namespace EDI.Web.Services
             }
         }
 
-        public int GetCompletedQuestions(int id)
+        public async Task<int> GetCompletedQuestionsAsync(int teacherId)
         {
 
             _sharedService.WriteLogs("GetCompletedQuestions started by:" + _userSettings.UserName, true);
 
             try
             {
-                var profile = _dbContext.QuestionnairesDataTeacherProfiles.Where(p => p.TeacherId == id && p.YearId == _userSettings.YearId).FirstOrDefault();
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
 
-                var totalItems = profile != null ? profile.CompletedQuestions : 0;
-
-                return totalItems;
+                return await ctx.QuestionnairesDataTeacherProfiles
+                    .AsNoTracking()
+                    .Where(p => p.TeacherId == teacherId && p.YearId == _userSettings.YearId)
+                    .Select(p => (int?)p.CompletedQuestions)
+                    .FirstOrDefaultAsync() ?? 0;
             }
             catch (Exception ex)
             {
-                _sharedService.WriteLogs("GetCompletedQuestions failed:" + ex.Message, false);
+                _sharedService.WriteLogs("GetCompletedQuestionsAsync failed: " + ex, false);
                 return -1;
             }
+
         }
 
-        public int GetRequiredQuestions(int id)
+        public async Task <int> GetRequiredQuestionsAsync(int teacherId)
         {
 
             _sharedService.WriteLogs("GetRequiredQuestions started by:" + _userSettings.UserName, true);
 
             try
             {
-                var profile = _dbContext.QuestionnairesDataTeacherProfiles.Where(p => p.TeacherId == id && p.YearId == _userSettings.YearId).FirstOrDefault();
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
 
-                var totalItems = profile != null ? profile.RequiredQuestions : 0;
-
-                return totalItems;
+                return await ctx.QuestionnairesDataTeacherProfiles
+                    .AsNoTracking()
+                    .Where(p => p.TeacherId == teacherId && p.YearId == _userSettings.YearId)
+                    .Select(p => (int?)p.RequiredQuestions)
+                    .FirstOrDefaultAsync() ?? 0;
             }
             catch (Exception ex)
             {
-                _sharedService.WriteLogs("GetRequiredQuestions failed:" + ex.Message, false);
+                _sharedService.WriteLogs("GetRequiredQuestionsAsync failed: " + ex, false);
                 return -1;
             }
+
         }
         private int GetRandomNumber(int minimum, int maximum)
         {

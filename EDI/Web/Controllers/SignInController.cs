@@ -16,6 +16,9 @@ using Microsoft.AspNetCore.Components.Authorization;
 using EDI.Web.Interfaces;
 using Microsoft.AspNetCore.Http;
 using System.Linq.Dynamic.Core;
+using Microsoft.EntityFrameworkCore;
+using EDI.Web.Shared;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Web.Controllers
 {
@@ -30,6 +33,7 @@ namespace Web.Controllers
         private readonly AppIdentityDbContext _identityContext;
         private readonly ISharedService _sharedService;
         private readonly IHttpContextAccessor _httpContextAccessor;
+        private readonly ICurrentYearService _currentYearService;
 
         public SignInController(
             UserManager<EDIApplicationUser> userManager,
@@ -40,7 +44,8 @@ namespace Web.Controllers
             ServiceContext dbContext,
             AppIdentityDbContext identityContext,
             IHttpContextAccessor httpContextAccessor,
-            IModalService modal)
+            IModalService modal,
+            ICurrentYearService currentYearService)
         {
             _userManager = userManager;
             _signInManager = signInManager;
@@ -51,60 +56,67 @@ namespace Web.Controllers
             _identityContext = identityContext;
             _sharedService = sharedService;
             _httpContextAccessor = httpContextAccessor;
+            _currentYearService = currentYearService;
         }
 
         [HttpPost("/signin")]
         public async Task<IActionResult> Login([FromForm] string username, [FromForm] string password)
-        {          
+        {
             try
             {
-                var result = await _signInManager.PasswordSignInAsync(username, password, false, false);
-
-                if (!result.Succeeded)
+                // 1) Load the user ONCE (fast path using normalized username under the hood)
+                var user = await _userManager.FindByNameAsync(username);
+                if (user == null)
                 {
                     return Redirect("/LoginError/Invalid Credentials.");
                 }
-                else
+
+                // 2) Check password without re-querying the user again
+                var check = await _signInManager.CheckPasswordSignInAsync(user, password, lockoutOnFailure: false);
+                if (!check.Succeeded)
                 {
-                    var user1 = _identityContext.Users.Where(p => p.UserName == username).FirstOrDefault();
-                    var userrole = _identityContext.UserRoles.Where(p => p.UserId == user1.Id).FirstOrDefault();
-
-                    var role = _identityContext.Roles.Where(p => p.Id == userrole.RoleId).FirstOrDefault();
-
-                    // get the yearid   added 2025-02-05                 
-                    var predicate = "FieldName==\"Year\"";
-                    var year = _dbContext.SystemConfigurations.Where(predicate).Single().FieldValue;
-                    predicate = "EDIYear == " + year;
-                    var yearID = _dbContext.Years.Where(predicate).Single().Id;
-
-                    if (role.Name == "Teacher")
-                    {
-                        var teacher = await Task.FromResult(_dbContext.Teachers.Where(s => s.UserId == user1.Id && s.YearId == yearID ).FirstOrDefault());
-
-                        if (teacher == null)
-                        {
-                            await Logout();
-                            return Redirect("./LoginError/This teacher account doesnt exist.");
-                        }
-                        else
-                        {
-                            // TODO get user role and load statemanager here - send error back to user so they know what is going on
-                            return Redirect("./Dashboard/index");
-                        }
-                    }
-                    else
-                    {
-                        // TODO get user role and load statemanager here - send error back to user so they know what is going on
-                        return Redirect("./Dashboard/index");
-                    }                    
+                    return Redirect("/LoginError/Invalid Credentials.");
                 }
+
+                // 3) Issue auth cookie (sign in)
+                await _signInManager.SignInAsync(user, isPersistent: false);
+
+                // 4) Enforce EXACTLY ONE ROLE
+                var roles = await _userManager.GetRolesAsync(user);
+                if (roles.Count != 1)
+                {
+                    await _signInManager.SignOutAsync();
+                    return Redirect("/LoginError/Account role configuration error. Please contact support.");
+                }
+
+                var roleName = roles[0];
+
+                // 5) Get the current year value and caches it for 120 minutes
+                var yearId = await _currentYearService.GetCurrentYearIdAsync();
+
+                // 6) If Teacher, validate teacher record exists for this year
+                if (roleName == "Teacher")
+                {
+                    var teacher = await _dbContext.Teachers
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(t => t.UserId == user.Id && t.YearId == yearId);
+
+                    if (teacher == null)
+                    {
+                        await _signInManager.SignOutAsync();
+                        return Redirect("./LoginError/This teacher account doesnt exist.");
+                    }
+                }
+
+                // 7) Continue as before
+                return Redirect("./Dashboard/index");
             }
             catch (Exception ex)
             {
-                //_modal.Show<FA.Web.Shared.ErrorWindow>("Error");
                 return Redirect("./LoginError/" + ex.Message);
-            }
+            }         
         }
+
 
         [HttpPost("/signout")]
         public async Task<IActionResult> Logout()
@@ -170,11 +182,18 @@ namespace Web.Controllers
                 }
                 else
                 {
-                    var userrole = _identityContext.UserRoles.Where(p => p.UserId == user.Id).FirstOrDefault();
+                    //var userrole = _identityContext.UserRoles.Where(p => p.UserId == user.Id).FirstOrDefault();
 
-                    var role = _identityContext.Roles.Where(p => p.Id == userrole.RoleId).FirstOrDefault();
+                    //var role = _identityContext.Roles.Where(p => p.Id == userrole.RoleId).FirstOrDefault();
 
-                    if (role.Name != "Administrator")
+                    var roles = await _userManager.GetRolesAsync(user);
+                    if (!roles.Contains("Administrator"))
+                    {
+                        return Redirect("./LoginError/You do not have the permission.");
+                    }
+                    var roleName = roles[0];
+
+                    if (roleName != "Administrator")
                     {
                         return Redirect("./LoginError/You do not have the permission.");
                     }

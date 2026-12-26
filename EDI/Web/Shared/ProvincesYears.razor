@@ -1,12 +1,25 @@
 ﻿@using Syncfusion.Blazor.Buttons
+@using Microsoft.EntityFrameworkCore
 @inject ISharedService sharedService
-@inject ServiceContext dbContext;
+@* @inject ServiceContext dbContext; *@
+@inject IDbContextFactory<ServiceContext> DbFactory;
 @inject IReflectionService reflectionService;
 @inject UserSettings UserSettings;
 
 <div class="form-group row">
     <label class="col-md-4 col-form-label" for="Year">Year<i class="fa fa-asterisk fa-1x text-danger" data-toggle="tooltip" data-placement="right" title="Required field."></i>: </label>
-    <select class="col-md-3" value="@yearid" @onchange="@(e =>YearChange(e))">
+   @*  <select class="col-md-3" value="@yearid" @onchange="@(e =>YearChange(e))">
+        @if (Years != null)
+        {
+            @foreach (var option in Years)
+            {
+                <option value="@option.Value">@option.Text</option>
+            }
+        }
+    </select> *@
+
+
+    <select class="col-md-3" value="@ProvinceConfigModel.YearID" @onchange="OnYearChange">
         @if (Years != null)
         {
             @foreach (var option in Years)
@@ -19,7 +32,7 @@
 
 <div class="form-group row">
     <label class="col-md-4 col-form-label" for="Provinces">Provinces: </label>
-    @foreach (var option in Provinces)
+    @* @foreach (var option in Provinces)
     {
         var p = reflectionService.GetFieldValue(year, option.English.Replace(" ", ""));
         if (!string.IsNullOrEmpty(p) && bool.Parse(p))
@@ -29,86 +42,261 @@
                 <SfCheckBox Label="@option.English" LabelPosition="LabelPosition.After" @onchange="@((ev) => CheckBoxValueChange(ev, option.English))" Checked=@ProvinceConfigModel.GetType().GetProperty((option.English).Replace(" ", "")).GetValue(ProvinceConfigModel).Equals(true) CssClass="e-info"></SfCheckBox>
             </div>
         }
+    } *@
+
+    @if (Provinces != null && year != null)
+    {
+        @foreach (var option in Provinces)
+        {
+            if (option == null || string.IsNullOrWhiteSpace(option.English))
+            {
+                continue;
+            }
+
+            var propName = option.English.Replace(" ", "");
+            var enabled = IsProvinceEnabledForYear(propName);
+
+            if (enabled)
+            {
+                <div class="input-group col-md-2">
+                    <SfCheckBox Label="@option.English"
+                                LabelPosition="LabelPosition.After"
+                                @onchange="@((ev) => CheckBoxValueChange(ev, option.English))"
+                                Checked="@GetProvinceChecked(propName)"
+                                CssClass="e-info">
+                    </SfCheckBox>
+                </div>
+            }
+        }
     }
+    else
+    {
+        <div><em>Loading…</em></div>
+    }
+
 </div>
 
 @code {
     [Parameter]
     public BaseModelProvince ProvinceConfigModel { get; set; }
 
-    private IEnumerable<SelectListItem> Years { get; set; }
-    IEnumerable<ProvinceItemViewModel> Provinces { get; set; }
+    private int _loadedYearId;
+    private IEnumerable<SelectListItem> Years { get; set; } = Array.Empty<SelectListItem>();
+    private IEnumerable<ProvinceItemViewModel> Provinces { get; set; } = Array.Empty<ProvinceItemViewModel>();
 
-    private string yearid { get; set; }
+    private Year? year;
 
-    private Year year { get; set; }
+
+    private bool IsProvinceEnabledForYear(string propName)
+    {
+        if (year == null || reflectionService == null || string.IsNullOrWhiteSpace(propName))
+            return false;
+
+        var raw = reflectionService.GetFieldValue(year, propName);
+
+        return bool.TryParse(raw, out var flag) && flag;
+    }
+
+    private bool GetProvinceChecked(string propName)
+    {
+        if (ProvinceConfigModel == null || string.IsNullOrWhiteSpace(propName))
+            return false;
+
+        var prop = ProvinceConfigModel.GetType().GetProperty(propName);
+        if (prop == null)
+            return false;
+
+        var val = prop.GetValue(ProvinceConfigModel);
+
+        // Handles bool and bool?
+        return val is bool b && b;
+    }
+
 
     protected override async Task OnInitializedAsync()
     {
         Years = await sharedService.GetYears();
-        var countryidusa = dbContext.Countries.Where(p => p.English == "United States" && p.YearId == UserSettings.YearId).FirstOrDefault().Id;
-        var countryidcad = dbContext.Countries.Where(p => p.English == "Canada" && p.YearId == UserSettings.YearId).FirstOrDefault().Id;
-        var countryidbarb = 0;// dbContext.Countries.Where(p => p.English == "Barbados").FirstOrDefault().Id;
-        var allprovinces = await Task.FromResult(dbContext.Provinces.Where(p => p.YearId == UserSettings.YearId && p.EDICode != null && (p.CountryID == countryidusa || p.CountryID == countryidcad || p.CountryID == countryidbarb)).OrderBy(p => p.CountryID).OrderBy(p => p.English).ToList());
 
-        List<ProvinceItemViewModel> sivm = new List<ProvinceItemViewModel>();
+        await using var ctx = await DbFactory.CreateDbContextAsync();
 
-        foreach (var province in allprovinces)
-        {
-            var aprovince = new ProvinceItemViewModel();
+        var yearId = UserSettings.YearId;
 
-            aprovince.Id = province.Id;
-            aprovince.Code = province.Code;
-            aprovince.EDICode = province.EDICode;
-            aprovince.English = province.English;
-            aprovince.French = province.French;
-            aprovince.CountryID = province.CountryID;            
+        var countryidusa = await ctx.Countries.AsNoTracking()
+            .Where(c => c.English == "United States" && c.YearId == yearId)
+            .Select(c => (int?)c.Id)
+            .FirstOrDefaultAsync() ?? 0;
 
-            var country = dbContext.Countries.Where(p => p.Id == province.CountryID && p.YearId == UserSettings.YearId).FirstOrDefault();
-            aprovince.Country = country.English;
+        var countryidcad = await ctx.Countries.AsNoTracking()
+            .Where(c => c.English == "Canada" && c.YearId == yearId)
+            .Select(c => (int?)c.Id)
+            .FirstOrDefaultAsync() ?? 0;
 
-            sivm.Add(aprovince);
-        }
+        var countryidbarb = 0;
 
-        Provinces = sivm;
+        var countries = await ctx.Countries.AsNoTracking()
+            .Where(c => c.YearId == yearId)
+            .Select(c => new { c.Id, c.English })
+            .ToDictionaryAsync(x => x.Id, x => x.English);
 
-        //if (ProvinceConfigModel.YearID == 0 && Years.Count() == 2)
-        //{
-        //    ProvinceConfigModel.YearID = int.Parse(Years.Where(t => !string.IsNullOrEmpty(t.Value)).First().Value);
-        //}
+        var allprovinces = await ctx.Provinces.AsNoTracking()
+            .Where(p => p.YearId == yearId &&
+                        p.EDICode != null &&
+                        (p.CountryID == countryidusa || p.CountryID == countryidcad || p.CountryID == countryidbarb))
+            .OrderBy(p => p.CountryID)
+            .ThenBy(p => p.English)
+            .ToListAsync();
 
-        //yearid = ProvinceConfigModel.YearID.ToString();
+        Provinces = allprovinces.Select(p => new ProvinceItemViewModel
+            {
+                Id = p.Id,
+                Code = p.Code,
+                EDICode = p.EDICode,
+                English = p.English,
+                French = p.French,
+                CountryID = p.CountryID,
+                Country = countries.TryGetValue(p.CountryID, out var cname) ? cname : string.Empty
+            }).ToList();
 
-        //year = dbContext.Years.Where(p => p.Id == ProvinceConfigModel.YearID).FirstOrDefault();
-
-        year = dbContext.Years.Where(p => p.Id == UserSettings.YearId).FirstOrDefault();
+        // Important: initialize year AFTER your ProvinceConfigModel.YearID is known
+        // (OnParametersSetAsync will handle that)
     }
 
-    private void YearChange(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+
+    // var countryidusa = dbContext.Countries.Where(p => p.English == "United States" && p.YearId == UserSettings.YearId).FirstOrDefault().Id;
+        // var countryidcad = dbContext.Countries.Where(p => p.English == "Canada" && p.YearId == UserSettings.YearId).FirstOrDefault().Id;
+        // var countryidbarb = 0;// dbContext.Countries.Where(p => p.English == "Barbados").FirstOrDefault().Id;
+        // var allprovinces = await Task.FromResult(dbContext.Provinces.Where(p => p.YearId == UserSettings.YearId && p.EDICode != null && (p.CountryID == countryidusa || p.CountryID == countryidcad || p.CountryID == countryidbarb)).OrderBy(p => p.CountryID).OrderBy(p => p.English).ToList());
+
+    //     var allprovinces = await dbContext.Provinces
+    //         .AsNoTracking()
+    //         .Where(p => p.YearId == UserSettings.YearId &&
+    //                     p.EDICode != null &&
+    //                     (p.CountryID == countryidusa || p.CountryID == countryidcad || p.CountryID == countryidbarb))
+    //         .OrderBy(p => p.CountryID)
+    //         .ThenBy(p => p.English)
+    //         .ToListAsync();
+
+    //     List<ProvinceItemViewModel> sivm = new List<ProvinceItemViewModel>();
+
+    //     foreach (var province in allprovinces)
+    //     {
+    //         var aprovince = new ProvinceItemViewModel();
+
+    //         aprovince.Id = province.Id;
+    //         aprovince.Code = province.Code;
+    //         aprovince.EDICode = province.EDICode;
+    //         aprovince.English = province.English;
+    //         aprovince.French = province.French;
+    //         aprovince.CountryID = province.CountryID;            
+
+    //         // var country = dbContext.Countries.Where(p => p.Id == province.CountryID && p.YearId == UserSettings.YearId).FirstOrDefault();
+    //         // aprovince.Country = country.English;
+
+    //         var countries = await dbContext.Countries
+    //             .AsNoTracking()
+    //             .Where(c => c.YearId == UserSettings.YearId)
+    //             .Select(c => new { c.Id, c.English })
+    //             .ToDictionaryAsync(x => x.Id, x => x.English);
+
+    //         aprovince.Country = (province.CountryID.HasValue && countries.TryGetValue(province.CountryID.Value, out var cname))
+    //             ? cname
+    //             : string.Empty;
+
+
+    //         sivm.Add(aprovince);
+    //     }
+
+    //     Provinces = sivm;
+
+    //     //if (ProvinceConfigModel.YearID == 0 && Years.Count() == 2)
+    //     //{
+    //     //    ProvinceConfigModel.YearID = int.Parse(Years.Where(t => !string.IsNullOrEmpty(t.Value)).First().Value);
+    //     //}
+
+    //     //yearid = ProvinceConfigModel.YearID.ToString();
+
+    //     //year = dbContext.Years.Where(p => p.Id == ProvinceConfigModel.YearID).FirstOrDefault();
+
+    //     year = dbContext.Years.Where(p => p.Id == UserSettings.YearId).FirstOrDefault();
+    // }
+
+
+    protected override async Task OnParametersSetAsync()
     {
-        string selectedString = e.Value.ToString();
+        if (ProvinceConfigModel.YearID <= 0)
+            ProvinceConfigModel.YearID = UserSettings.YearId;
 
-        ProvinceConfigModel.YearID = 0;
+        if (_loadedYearId == ProvinceConfigModel.YearID)
+            return;
 
-        if (int.TryParse(selectedString, out int value))
+        _loadedYearId = ProvinceConfigModel.YearID;
+        await LoadYearAsync(_loadedYearId);
+    }
+
+
+    private async Task LoadYearAsync(int yearId)
+    {
+
+        await using var ctx = await DbFactory.CreateDbContextAsync();
+
+        year = await ctx.Years
+            .AsNoTracking()
+            .FirstOrDefaultAsync(y => y.Id == yearId);
+    }
+
+    // private void YearChange(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+    // {
+    //     string selectedString = e.Value.ToString();
+
+    //     ProvinceConfigModel.YearID = 0;
+
+    //     if (int.TryParse(selectedString, out int value))
+    //     {
+    //         ProvinceConfigModel.YearID = value;
+
+    //         year = dbContext.Years.Where(p => p.Id == ProvinceConfigModel.YearID).FirstOrDefault();
+    //     }
+    // }
+
+
+    private async Task OnYearChanged()
+    {
+        if (ProvinceConfigModel.YearID > 0)
+            await LoadYearAsync(ProvinceConfigModel.YearID);
+    }
+
+
+    private async Task OnYearChange(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var value))
         {
             ProvinceConfigModel.YearID = value;
-
-            year = dbContext.Years.Where(p => p.Id == ProvinceConfigModel.YearID).FirstOrDefault();
+            await LoadYearAsync(value);
         }
     }
 
-    private void CheckBoxValueChange(Microsoft.AspNetCore.Components.ChangeEventArgs e, string name)
+
+    private void CheckBoxValueChange(ChangeEventArgs e, string name)
     {
-        string selectedString = e.Value.ToString();
+        var propName = name.Replace(" ", "");
+        var prop = ProvinceConfigModel.GetType().GetProperty(propName);
+        if (prop == null) return;
 
-        ProvinceConfigModel.GetType().GetProperty((name).Replace(" ", "")).SetValue(ProvinceConfigModel, false);
-
-        if (bool.TryParse(selectedString, out bool value))
-        {
-            ProvinceConfigModel.GetType().GetProperty((name).Replace(" ", "")).SetValue(ProvinceConfigModel, value);
-        }
+        if (bool.TryParse(e.Value?.ToString(), out var value))
+            prop.SetValue(ProvinceConfigModel, value);
     }
+
+    // private void CheckBoxValueChange(Microsoft.AspNetCore.Components.ChangeEventArgs e, string name)
+    // {
+    //     string selectedString = e.Value.ToString();
+
+    //     ProvinceConfigModel.GetType().GetProperty((name).Replace(" ", "")).SetValue(ProvinceConfigModel, false);
+
+    //     if (bool.TryParse(selectedString, out bool value))
+    //     {
+    //         ProvinceConfigModel.GetType().GetProperty((name).Replace(" ", "")).SetValue(ProvinceConfigModel, value);
+    //     }
+    // }
 }
 
 <style>

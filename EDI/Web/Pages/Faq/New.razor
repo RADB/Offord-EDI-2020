@@ -60,7 +60,7 @@
         }
     }
 
-    private async void HandleValidSubmit()
+    private async Task HandleValidSubmit()
     {
         //Console.WriteLine("OnValidSubmit");
         var totalItems = await FaqService.GetDuplicateCount(FaqModel.Question, UserSettings.YearId);
@@ -113,7 +113,7 @@
             NavigationManager.NavigateTo("./Faq/index");
     }
 
-    private async void Reset()
+    private async Task Reset()
     {
         FaqModel = new FaqItemViewModel();
         StateHasChanged();

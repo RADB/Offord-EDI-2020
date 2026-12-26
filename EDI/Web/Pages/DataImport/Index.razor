@@ -1,4 +1,5 @@
-﻿@page "/DataImport/index/{ChangeNumber:int}"
+﻿@page "/dataimport"
+@page "/dataimport/index/{ChangeNumber:int}"
 @using EDI.Web.Shared.Modals;
 @using EDI.ApplicationCore.Interfaces;
 @using EDI.Infrastructure.Interfaces;
@@ -108,7 +109,7 @@
                 else
                 {
                     <a href="data/EDI Upload Template.xlsx" class="btn btn-purple"><i class="far fa-file-excel fa-lg"></i> Download Template</a>
-                    <SfDropDownList TValue="string" CssClass="col-md-4" TItem="SelectListItem" Placeholder="Select a site" AllowFiltering="true" @bind-Value="@sitename" DataSource="@Sites">
+                    <SfDropDownList TValue="string" CssClass="col-md-4" TItem="SelectListItem" Placeholder="Select a site" AllowFiltering="false" @bind-Value="@sitename" DataSource="@Sites">
                         <DropDownListFieldSettings Text="Text" Value="Value"></DropDownListFieldSettings>
                         <DropDownListEvents TValue="string" TItem="SelectListItem" ValueChange="SiteChange"></DropDownListEvents>
                     </SfDropDownList>
@@ -127,7 +128,7 @@
                         </SfProgressBar>
                         <RadzenProgressBar ProgressBarStyle="ProgressBarStyle.Primary" @bind-Value="@fileProgress" />
 
-                        <SfGrid ID="GridFile" @ref="Grid" DataSource="@files" AllowPaging="true" AllowSorting="true" AllowFiltering="true" AllowGrouping="true" AllowResizing="true" ShowColumnMenu="true" Toolbar="@(new List<string>() { "Excel Import","Process","ProcessAll", "ExcelExport", "Clear", "Search" })" AllowExcelExport="true" AllowPdfExport="true">
+                        <SfGrid ID="GridFile" @ref="Grid" DataSource="@files" AllowPaging="true" AllowSorting="true" AllowFiltering="false" AllowGrouping="false" AllowResizing="true" ShowColumnMenu="true" Toolbar="@(new List<string>() { "Excel Import","Process","ProcessAll", "ExcelExport", "Clear", "Search" })" AllowExcelExport="true" AllowPdfExport="true">
                             <GridEditSettings AllowAdding="false" AllowEditing="false" AllowDeleting="false" ShowDeleteConfirmDialog="false"></GridEditSettings>
                             <GridEvents OnToolbarClick="ToolbarClick" RowSelected="RowSelect" TValue="FileItemViewModel"></GridEvents>
                             <GridFilterSettings Type="Syncfusion.Blazor.Grids.FilterType.Menu"></GridFilterSettings>

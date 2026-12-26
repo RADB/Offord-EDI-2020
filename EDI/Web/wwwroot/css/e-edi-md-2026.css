@@ -1,0 +1,318 @@
+﻿/* =========================================================
+   LAYOUT GUARD — DO NOT MOVE HEADER / SIDEBAR / MAIN
+   ---------------------------------------------------------
+   This stylesheet previously controlled layout using
+   fixed offsets. These guards ensure layout is owned
+   by app.css only.
+   ========================================================= */
+
+/* Header must stay in normal flow */
+.app-header,
+.app-header.navbar {
+    position: relative !important;
+    top: auto !important;
+    height: auto !important;
+    margin-top: 0 !important;
+}
+
+/* Sidebar must not be repositioned */
+.sidebar2026,
+.EDIsidebar,
+.e-sidebar {
+    position: relative !important;
+    top: auto !important;
+    margin-top: 0 !important;
+    height: auto !important;
+}
+
+/* Main content must not be pushed horizontally */
+.main,
+.EDImain {
+    margin-left: 0 !important;
+    padding-left: 0 !important;
+}
+
+    /* Prevent legacy first-card margin hacks */
+    .main .card:first-child {
+        margin-top: 12px !important;
+    }
+/* =========================================================
+   SIDEBAR ICON + TEXT SPACING (2026)
+   ========================================================= */
+
+.sidebar2026 .sidebar-node {
+    display: flex;
+    align-items: center;
+    padding: 10px 12px;
+}
+
+/* Icon column */
+.sidebar2026 .sidebar-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px; /* keeps text aligned */
+    margin-right: 16px; /* ✅ spacing like old menu */
+    color: #8a8a8a;
+}
+
+    /* Icon sizing */
+    .sidebar2026 .sidebar-icon i {
+        font-size: 22px;
+    }
+
+/* Text */
+.sidebar2026 .sidebar-text {
+    font-size: 16px;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+/* Active row (optional, but nice) */
+.sidebar2026 .tree-active-row {
+    background-color: rgba(13, 110, 253, 0.08);
+    border-radius: 6px;
+}
+
+/* =========================================================
+   ORIGINAL STYLES (FEATURE / DOMAIN)
+   ========================================================= */
+
+html {
+    font-size: 16px;
+}
+
+body {
+    font-size: .8em;
+}
+
+html,
+body {
+    font-family: Source Sans Pro, sans-serif;
+}
+
+.container-fluid.p-1.EDIHeader {
+    padding: 30px 30px !important;
+}
+
+.app-header.navbar {
+    padding: 30px 30px;
+    height: auto;
+    display: flex;
+    align-items: center;
+}
+
+/* =========================================================
+   TREEVIEW / SYNCFUSION
+   ========================================================= */
+
+.e-treeview .e-list-item.e-active > .e-fullrow,
+.e-treeview .e-list-item.e-active.e-hover > .e-fullrow {
+    background-color: #e9ecef;
+    border-bottom: #c3ced6;
+    border-top: #c3ced6;
+    border-right: none;
+    border-left: none;
+}
+
+.e-treeview .e-list-item.e-active > .e-text-content .e-list-text,
+.e-treeview .e-list-item.e-active.e-hover > .e-text-content .e-list-text {
+    color: #212529;
+}
+
+.main-teachertreeview.e-treeview .e-list-text {
+    display: flex;
+    align-items: center;
+}
+
+.e-treeview .e-list-item .nodeText {
+    padding-top: 0 !important;
+    font-size: 1.3em;
+}
+
+.e-treeview .e-list-item .e-text-content {
+    display: flex;
+    align-items: center;
+}
+
+/* =========================================================
+   🚫 DISABLED LEGACY LAYOUT RULES (INTENTIONALLY)
+   ========================================================= */
+
+/*
+.e-sidebar.e-left.e-open {
+    margin-top: 160px;
+}
+
+.EDImain {
+    margin-left: 205px !important;
+}
+
+.page .EDIsidebar {
+    top: 161px !important;
+}
+
+.page .EDIChildHeader {
+    top: 161px !important;
+}
+
+.page .EDImain .container-fluid:nth-child(1) > .row:nth-child(2) {
+    margin-top: 140px !important;
+}
+
+.EDIsidebar {
+    background-image: none !important;
+    background: #1c326f;
+    top: 133px !important;
+    height: 130vh !important;
+}
+
+.EDIChildHeader {
+    top: 133px !important;
+}
+
+div.logincontent {
+    margin-top: 190px !important;
+}
+
+.main > .container-fluid > .row > .col-md-12 > .card:first-child,
+.main > .container-fluid > .row > .col-md-5 > .card:first-child,
+.main > .container-fluid > .row > .col-md-6 > .card:first-child,
+.main > .container-fluid > .row > .col-md-7 > .card:first-child,
+.main > .container-fluid > .row > .col-md-8 > .card:first-child,
+.main > .container-fluid > .row > .col-md-9 > .card:first-child,
+.main > .container-fluid > .row > .col-md-10 > .card:first-child,
+.main > .container-fluid > .form-horizontal > .row > .col-md-12 > .card:first-child {
+    margin-top: 190px !important;
+}
+*/
+
+/* =========================================================
+   NAV / HEADER DETAILS
+   ========================================================= */
+
+.navbar-brand {
+    font-weight: bold;
+}
+
+.app-header.navbar .navbar-brand {
+    border-bottom: 0;
+}
+
+.headertitle {
+    margin-left: 30px;
+}
+
+.nav .nav-item a {
+    padding-left: 14px !important;
+    font-size: .875em;
+}
+
+/* =========================================================
+   CONTROLS / ICONS
+   ========================================================= */
+
+.p-1 {
+    padding: 1rem !important;
+}
+
+.e-switch-wrapper .e-switch-handle {
+    left: 11px;
+}
+
+.fa-square {
+    padding-right: .25em;
+}
+
+/* =========================================================
+   CHILD / DEMOGRAPHICS
+   ========================================================= */
+
+.EDIChildHeader {
+    background-color: #858e9c !important;
+    background-image: none !important;
+    display: flex;
+    align-items: center;
+}
+
+    .EDIChildHeader .row {
+        width: 100%;
+        display: flex;
+        align-items: center;
+    }
+
+    .EDIChildHeader .col strong {
+        font-size: 1.7em;
+    }
+
+.card-body .col-1 {
+    width: 0%;
+}
+
+/* =========================================================
+   VALIDATION
+   ========================================================= */
+
+div.Valid {
+    padding: 1em;
+    margin: 0 1em;
+    background-color: #dce6df63 !important;
+}
+
+div.InValid {
+    padding: 1em;
+    margin: 0 1em;
+    background-color: #f8f1ba !important;
+}
+
+tr.Valid {
+    background-color: #dce6df63 !important;
+    border: none;
+}
+
+tr.InValid {
+    background-color: #f8f1ba !important;
+    border: none;
+}
+
+/* =========================================================
+   TABLES
+   ========================================================= */
+
+.table > tbody > tr > td {
+    vertical-align: middle;
+    padding: .75em;
+    font-size: 1.25em !important;
+}
+
+/* =========================================================
+   BUTTONS
+   ========================================================= */
+
+.btn-danger {
+    background-color: #1c326f;
+    border: solid 1px #ddd;
+}
+
+.btn-info {
+    background-color: #ddd;
+    border-color: #bdbdbd;
+}
+
+    .btn-info:disabled {
+        background-color: #ddd;
+        border-color: #bdbdbd;
+    }
+
+/* =========================================================
+   ADMIN / ICONS
+   ========================================================= */
+
+.admin .icon-settings {
+    font-size: 18px;
+    color: #212529;
+}
+
+/* =========================================================
+   END OF FILE
+   ========================================================= */

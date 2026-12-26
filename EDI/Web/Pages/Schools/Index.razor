@@ -1,17 +1,20 @@
-﻿@page "/Schools/index"
+﻿@page "/schools"
+@page "/schools/index"
 @using EDI.Web.Shared.Modals;
 @using Microsoft.AspNetCore.Http;
 @using Microsoft.AspNetCore.Components.Authorization;
-@using System.Linq.Dynamic.Core
+@using Microsoft.EntityFrameworkCore;
+@using System.Linq.Dynamic.Core;
+@using StackExchange.Profiling;
+@using System.Threading;
 @inject AuthenticationStateProvider AuthenticationStateProvider;
 @inject IToastService toastService;
 @inject ISchoolService schoolService;
 @inject NavigationManager NavigationManager;
 @inject IJSRuntime JsRuntime;
-@inject ServiceContext dbContext;
-@inject AppIdentityDbContext identityContext;
-
+@inject IDbContextFactory<ServiceContext> DbFactory;
 @inject UserSettings UserSettings;
+
 
 <div class="row">
     <div class="col-md-12">
@@ -29,11 +32,12 @@
                 }
                 else
                 {
-                    <SfGrid ID="GridSchool" @ref="Grid" DataSource="@schools" AllowPaging="true" AllowSorting="true" AllowFiltering="true" AllowGrouping="true" AllowResizing="true" ShowColumnMenu="true" Toolbar="@(new List<string>() { "Add", "Edit", "Delete", "ExcelExport", "CsvExport", "Search" })" AllowExcelExport="true" AllowPdfExport="true">
+                    <SfGrid ID="GridSchool" @ref="Grid" DataSource="@schools" AllowPaging="true" AllowSorting="true" AllowFiltering="false" AllowGrouping="false" AllowResizing="true" ShowColumnMenu="false" Toolbar="@(new List<string>() { "Add", "Edit", "Delete", "ExcelExport", "CsvExport", "Search" })" AllowExcelExport="true" AllowPdfExport="true">
                         <GridEditSettings AllowAdding="true" AllowEditing="@AllowEdit" AllowDeleting="@AllowDelete" ShowDeleteConfirmDialog="false"></GridEditSettings>
                         <GridEvents OnToolbarClick="ToolbarClick" RowSelected="RowSelect" OnRecordDoubleClick="RecordDoubleClickHandler" TValue="SchoolItemViewModel"></GridEvents>
                         <GridFilterSettings Type="Syncfusion.Blazor.Grids.FilterType.Menu"></GridFilterSettings>
                         <GridPageSettings PageSize="20" PageSizes="true"></GridPageSettings>
+                        <GridSelectionSettings Type="SelectionType.Single" Mode="Syncfusion.Blazor.Grids.SelectionMode.Row" />
                         <GridSortSettings>
                             <GridSortColumns>
                                 <GridSortColumn Field="SchoolNumber" Direction="SortDirection.Ascending"></GridSortColumn>
@@ -61,160 +65,192 @@
 
 @code {
     [CascadingParameter] public IModalService ModalService { get; set; }
-    [Parameter]
-    public int SiteID { get; set; } = 0;
-    [Parameter]
-    public string Header { get; set; } = "School Management";
-    [Parameter]
-    public bool AllowDelete { get; set; } = true;
-    [Parameter]
-    public bool AllowEdit { get; set; } = true;
 
-    private string Message { get; set; }
-    private string ErrorMessage { get; set; }
+    [Parameter] public int SiteID { get; set; } = 0;
+    [Parameter] public string Header { get; set; } = "School Management";
+    [Parameter] public bool AllowDelete { get; set; } = true;
+    [Parameter] public bool AllowEdit { get; set; } = true;
 
-    SfGrid<SchoolItemViewModel> Grid;
+    private SfGrid<SchoolItemViewModel> Grid;
 
-    IEnumerable<SchoolItemViewModel> schools;
+    private List<SchoolItemViewModel>? schools;   // null => Loading...
+    private int rowid;
 
-    protected override async Task OnInitializedAsync()
+    private CancellationTokenSource? _cts;
+    private int _lastSiteId;
+
+    protected override async Task OnParametersSetAsync()
     {
-        if (!UserSettings.IsAuthenticated)
+        using (MiniProfiler.Current.Step("Schools: OnParametersSetAsync"))
         {
-            NavigationManager.NavigateTo("./login");
+            if (!UserSettings.IsAuthenticated)
+            {
+                NavigationManager.NavigateTo("/login");
+                return;
+            }
+
+            if (!UserSettings.IsAdmin)
+            {
+                NavigationManager.NavigateTo("/dashboard/index");
+                return;
+            }
+
+            // Avoid reload if same site and we already have data
+            if (_lastSiteId == SiteID && schools != null)
+                return;
+
+            _lastSiteId = SiteID;
+
+            // cancel any in-flight load
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = new CancellationTokenSource();
+
+            schools = null;
+            rowid = 0;
+
+            try
+            {
+                await LoadSchoolsAsync(_cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // expected on fast navigation
+            }
+            catch (Exception ex)
+            {
+                toastService.ShowError($"Failed to load schools: {ex.Message}");
+                schools = new List<SchoolItemViewModel>();
+            }
+
+            await InvokeAsync(StateHasChanged);
         }
-        else if (!UserSettings.IsAdmin)
+    }
+
+    private async Task LoadSchoolsAsync(CancellationToken ct)
+    {
+        using (MiniProfiler.Current.Step("Schools: LoadSchools (DbFactory)"))
         {
-            NavigationManager.NavigateTo("./dashboard/index");
-        }
-        else
-        {
-            List<School> allschools;
-            string predicate;
+            var yearId = UserSettings.YearId;
+
+            await using var ctx = await DbFactory.CreateDbContextAsync();
+
+            var query = ctx.Schools
+                .AsNoTracking()
+                .Where(s => s.YearId == yearId);
 
             if (SiteID > 0)
-                predicate = "p => p.SiteId == " + SiteID + " && p.YearId ==" + UserSettings.YearId;
-            else
-                predicate = "p => p.YearId == " + UserSettings.YearId;
+                query = query.Where(s => s.SiteId == SiteID);
 
-            allschools = await Task.FromResult(dbContext.Schools.Where(predicate)
-                                .Include(t => t.Teachers)                                    
-                                .Include(c => c.Country)
-                                .Include(ts => ts.Province)
-                                .Include(t => t.Year)
-                                .Include(s => s.Site)                                
-                                .OrderBy(p => p.SchoolNumber).ToList());
-            //allschools = await Task.FromResult(dbContext.Schools.Where(p => p.SiteId == SiteID && p.YearId == UserSettings.YearId).OrderBy(p => p.SchoolNumber).ToList());
+            schools = await query
+                .OrderBy(s => s.SchoolNumber)
+                .Select(s => new SchoolItemViewModel
+                    {
+                        Id = s.Id,
+                        SchoolName = s.SchoolName,
+                        SchoolNumber = s.SchoolNumber,
+                        Description = s.Description,
+                        City = s.City,
 
+                        SiteId = s.SiteId,
+                        SiteNumber = s.Site.SiteNumber,
 
-            //allschools = await Task.FromResult(dbContext.Schools.Where().OrderBy(p => p.SchoolNumber).ToList());
+                        CountryId = s.CountryId,
+                        Country = s.Country.English,
 
-            List<SchoolItemViewModel> sivm = new List<SchoolItemViewModel>();
+                        ProvinceId = s.ProvinceId,
+                        Province = s.Province.English,
 
-            foreach (var school in allschools)
-            {
-                var aschool = new SchoolItemViewModel();
+                        YearId = s.YearId,
+                        Ediyear = s.Year != null && s.Year.Ediyear.HasValue ? s.Year.Ediyear.Value : (short)0,
 
-                aschool.Id = school.Id;
-                aschool.SchoolName = school.SchoolName;
-                aschool.SchoolNumber = school.SchoolNumber;
-                //aschool.Teachers = dbContext.Teachers.Where(p => p.SchoolId == school.Id).Count();
-                aschool.Teachers = school.Teachers.Count();
-                aschool.Description = school.Description;
+                        Teachers = s.Teachers.Count()
+                    })
+                .ToListAsync(ct);
 
-                //var site = dbContext.Sites.Where(p => p.Id == school.SiteId).FirstOrDefault();
-                //aschool.SiteNumber = site.SiteNumber;
-                aschool.SiteNumber = school.Site.SiteNumber;
-
-                aschool.CountryId = school.CountryId;
-                //var country = dbContext.Countries.Where(p => p.Id == school.CountryId).FirstOrDefault();
-                //aschool.Country = country.English;
-                aschool.Country = school.Country.English;
-
-                aschool.ProvinceId = school.ProvinceId;
-                //var province = dbContext.Provinces.Where(p => p.Id == school.ProvinceId).FirstOrDefault();
-                //aschool.Province = province.English;
-                aschool.Province = school.Province.English;
-
-                aschool.City = school.City;
-
-                aschool.YearId = school.YearId;
-                /*var year = dbContext.Years.Where(p => p.Id == school.YearId).FirstOrDefault();
-                if (year != null && year.Ediyear.HasValue)
-                    aschool.Ediyear = year.Ediyear.Value;*/
-                aschool.Ediyear = school.Year.Ediyear.Value;
-
-                sivm.Add(aschool);
-            }
-
-            this.rowid = 0;
-            schools = sivm;
+            rowid = 0;
         }
     }
-
-    private int rowid { get; set; }
 
     private void RowSelect(RowSelectEventArgs<SchoolItemViewModel> args)
+        => rowid = args.Data.Id;
+
+    public async Task ToolbarClick(Syncfusion.Blazor.Navigations.ClickEventArgs args)
     {
-        rowid = args.Data.Id;
-    }
-
-    public async void ToolbarClick(Syncfusion.Blazor.Navigations.ClickEventArgs args)
-    {
-        if (args.Item.Id == "GridSchool_pdfexport")
+        try
         {
-            await this.Grid.ExportToPdfAsync();
-        }
-        if (args.Item.Id == "GridSchool_excelexport")
-        {
-            await this.Grid.ExportToExcelAsync();
-        }
-        if (args.Item.Id == "GridSchool_csvexport")
-        {
-            await this.Grid.ExportToCsvAsync();
-        }
-        if (args.Item.Id == "GridSchool_add")
-        {
-            NavigationManager.NavigateTo("./schools/new/" + SiteID);
-        }
-        if (args.Item.Id == "GridSchool_edit")
-        {
-            NavigationManager.NavigateTo("./schools/edit/" + this.rowid);
-        }
-        if (args.Item.Id == "GridSchool_delete")
-        {
-            var options = new ModalOptions();
-            var modal = ModalService.Show<ConfirmDelete>("Confirm Delete");
-
-            var result = await modal.Result;
-            ConfirmDeleteModalClosed(result);
-        }
-    }
-
-    async void ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
-    {
-        if (!modalResult.Cancelled)
-        {
-            await schoolService.DeleteSchoolAsync(this.rowid);
-
-            var tmp = new List<SchoolItemViewModel>();
-            foreach (var item in schools)
+            if (args.Item.Id == "GridSchool_pdfexport")
+                await Grid.ExportToPdfAsync();
+            else if (args.Item.Id == "GridSchool_excelexport")
+                await Grid.ExportToExcelAsync();
+            else if (args.Item.Id == "GridSchool_csvexport")
+                await Grid.ExportToCsvAsync();
+            else if (args.Item.Id == "GridSchool_add")
+                NavigationManager.NavigateTo($"/schools/new/{SiteID}");
+            else if (args.Item.Id == "GridSchool_edit")
             {
-                if (item.Id != rowid)
-                    tmp.Add(item);
+                if (rowid <= 0)
+                {
+                    toastService.ShowError("Please select a school to edit.");
+                    return;
+                }
+                NavigationManager.NavigateTo($"/schools/edit/{rowid}");
             }
-            this.schools = tmp;
-            this.rowid = 0;
+            else if (args.Item.Id == "GridSchool_delete")
+            {
+                if (rowid <= 0)
+                {
+                    toastService.ShowError("Please select a school to delete.");
+                    return;
+                }
 
-            //this.Grid.Refresh();
-            StateHasChanged();
+                var modal = ModalService.Show<ConfirmDelete>("Confirm Delete");
+                var result = await modal.Result;
+
+                await ConfirmDeleteModalClosed(result);
+            }
         }
-
-        //*Modal.OnClose -= ConfirmDeleteModalClosed;
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Toolbar action failed: {ex.Message}");
+        }
     }
 
-    private void RecordDoubleClickHandler(RecordDoubleClickEventArgs<SchoolItemViewModel> args)
+    private async Task ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
     {
-        NavigationManager.NavigateTo("./schools/edit/" + this.rowid);
+        if (modalResult.Cancelled)
+            return;
+
+        try
+        {
+            await schoolService.DeleteSchoolAsync(rowid);
+
+            schools = schools!.Where(s => s.Id != rowid).ToList();
+            rowid = 0;
+
+            toastService.ShowSuccess("School deleted successfully.");
+
+            if (Grid != null)
+                await Grid.Refresh();
+
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Delete failed: {ex.Message}");
+        }
+    }
+
+    private Task RecordDoubleClickHandler(RecordDoubleClickEventArgs<SchoolItemViewModel> args)
+    {
+        var schoolId = args?.RowData?.Id ?? 0;
+        if (schoolId <= 0)
+        {
+            toastService.ShowError("Please select a school.");
+            return Task.CompletedTask;
+        }
+
+        NavigationManager.NavigateTo($"/schools/edit/{schoolId}");
+        return Task.CompletedTask;
     }
 }

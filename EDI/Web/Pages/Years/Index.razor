@@ -32,11 +32,14 @@
                 }
                 else
                 {
-                    <SfGrid ID="GridYear" @ref="Grid" DataSource="@years" AllowPaging="true" AllowSorting="true" AllowFiltering="true" AllowGrouping="true" AllowResizing="true" ShowColumnMenu="true" Toolbar="Toolbaritems" AllowExcelExport="true" AllowPdfExport="true">
-                        <GridEditSettings AllowAdding="true" AllowEditOnDblClick="true" AllowEditing="true" AllowDeleting="true" ShowDeleteConfirmDialog="false"></GridEditSettings>
+                    
+
+                    <SfGrid ID="GridYear" @ref="Grid" DataSource="@years" AllowPaging="false" AllowSorting="true" AllowFiltering="false" AllowGrouping="false" AllowResizing="true" ShowColumnMenu="true" Toolbar="@Toolbaritems" AllowExcelExport="true" AllowPdfExport="true">
+                        <GridEditSettings AllowAdding="true" AllowEditOnDblClick="true" AllowEditing="false" AllowDeleting="true" ShowDeleteConfirmDialog="false"></GridEditSettings>
                         <GridEvents OnToolbarClick="ToolbarClick" RowSelected="RowSelect" OnRecordDoubleClick="RecordDoubleClickHandler" TValue="YearItemViewModel"></GridEvents>
+                        <GridSelectionSettings Type="SelectionType.Single" Mode="Syncfusion.Blazor.Grids.SelectionMode.Row" />
                         <GridFilterSettings Type="Syncfusion.Blazor.Grids.FilterType.Menu"></GridFilterSettings>
-                        <GridPageSettings PageSize="20" PageSizes="true"></GridPageSettings>
+                        <GridPageSettings PageSize="20" PageSizes="false"></GridPageSettings>
                         <GridColumns>
                             <GridColumn Field=@nameof(YearItemViewModel.Ediyear) HeaderText="Year" TextAlign="Syncfusion.Blazor.Grids.TextAlign.Center" Width="20" AutoFit="true"></GridColumn>
                             <GridColumn Field=@nameof(YearItemViewModel.Alberta) HeaderText="AB" TextAlign="TextAlign.Right" IsPrimaryKey="false" DisplayAsCheckBox="true" Type="ColumnType.Boolean" Width="15" AutoFit="true"></GridColumn>
@@ -74,57 +77,60 @@
 
     SfGrid<YearItemViewModel> Grid;
 
-    IEnumerable<YearItemViewModel> years;
+    private List<YearItemViewModel> years;
 
-    private List<Object> Toolbaritems = new List<Object>() { new ItemModel() { Text = "Add", TooltipText = "Add New", PrefixIcon = "e-add", Id = "Add" }, new ItemModel() { Text = "Edit", TooltipText = "Edit", PrefixIcon = "e-edit", Id = "Edit" }, "Delete", "ExcelExport", "Search" };
+    private List<Object> Toolbaritems = new List<Object>() { new ItemModel() { Text = "Add", TooltipText = "Add New", PrefixIcon = "e-add", Id = "Add" }, new ItemModel() { Text = "Edit", TooltipText = "Edit", PrefixIcon = "e-edit", Id = "Edit" }, new ItemModel() { Text = "Delete", TooltipText = "Delete", PrefixIcon = "e-delete", Id = "DeleteCustom" }, "ExcelExport", "Search" };
+
+    private async Task LoadYearsAsync()
+    {
+        years = await dbContext.Years
+            .AsNoTracking()
+            .OrderBy(y => y.Ediyear)
+            .Select(y => new YearItemViewModel
+                {
+                    Id = y.Id,
+                    Ediyear = y.Ediyear,
+
+                    Alberta = y.Alberta ?? false,
+                    BritishColumbia = y.BritishColumbia ?? false,
+                    FirstNations = y.FirstNations ?? false,
+                    Manitoba = y.Manitoba ?? false,
+                    MCFN = y.MCFN ?? false,
+                    NewBrunswick = y.NewBrunswick ?? false,
+                    NewfoundlandandLabrador = y.NewfoundlandandLabrador ?? false,
+                    NewYork = y.NewYork ?? false,
+                    NovaScotia = y.NovaScotia ?? false,
+                    Nunavut = y.Nunavut ?? false,
+                    NorthwestTerritories = y.NorthwestTerritories ?? false,
+                    Ontario = y.Ontario ?? false,
+                    PrinceEdwardIsland = y.PrinceEdwardIsland ?? false,
+                    Quebec = y.Quebec ?? false,
+                    Saskatchewan = y.Saskatchewan ?? false,
+                    YukonTerritory = y.YukonTerritory ?? false
+                })
+            .ToListAsync();
+
+        rowid = 0;
+    }
+
 
     protected override async Task OnInitializedAsync()
     {
         if (!UserSettings.IsAuthenticated)
         {
             NavigationManager.NavigateTo("./login");
+            return;
         }
-        else if (!UserSettings.IsAdmin)
+
+        if (!UserSettings.IsAdmin)
         {
             NavigationManager.NavigateTo("./dashboard/index");
+            return;
         }
-        else
-        {
-            var allyears = await Task.FromResult(dbContext.Years.OrderBy(p => p.Ediyear).ToList());
 
-            List<YearItemViewModel> sivm = new List<YearItemViewModel>();
-
-            foreach (var year in allyears)
-            {
-                var ayear = new YearItemViewModel();
-                
-                ayear.Id = year.Id;
-                ayear.Ediyear = year.Ediyear;
-                ayear.Alberta = year.Alberta.HasValue ? year.Alberta.Value : false;
-                ayear.BritishColumbia = year.BritishColumbia.HasValue ? year.BritishColumbia.Value : false;
-                ayear.FirstNations = year.FirstNations.HasValue ? year.FirstNations.Value : false;
-                ayear.Manitoba = year.Manitoba.HasValue ? year.Manitoba.Value : false;
-                ayear.MCFN = year.MCFN.HasValue ? year.MCFN.Value : false;
-                ayear.NewBrunswick = year.NewBrunswick.HasValue ? year.NewBrunswick.Value : false;
-                ayear.NewfoundlandandLabrador = year.NewfoundlandandLabrador.HasValue ? year.NewfoundlandandLabrador.Value : false;
-                ayear.NewYork = year.NewYork.HasValue ? year.NewYork.Value : false;                
-                ayear.NovaScotia = year.NovaScotia.HasValue ? year.NovaScotia.Value : false;
-                ayear.Nunavut = year.Nunavut.HasValue ? year.Nunavut.Value : false;
-                ayear.Ontario = year.Ontario.HasValue ? year.Ontario.Value : false;
-                ayear.PrinceEdwardIsland = year.PrinceEdwardIsland.HasValue ? year.PrinceEdwardIsland.Value : false;
-                ayear.Quebec = year.Quebec.HasValue ? year.Quebec.Value : false;
-                ayear.Saskatchewan = year.Saskatchewan.HasValue ? year.Saskatchewan.Value : false;
-                ayear.YukonTerritory = year.YukonTerritory.HasValue ? year.YukonTerritory.Value : false;
-                ayear.NorthwestTerritories = year.NorthwestTerritories.HasValue ? year.NorthwestTerritories.Value : false;
-
-                sivm.Add(ayear);
-            }
-
-            this.rowid = 0;
-
-            years = sivm;
-        }
+        await LoadYearsAsync();
     }
+
 
     private int rowid { get; set; }
 
@@ -135,195 +141,206 @@
 
     YearItemViewModel YearModel { get; set; }
 
-    public async void ToolbarClick(Syncfusion.Blazor.Navigations.ClickEventArgs args)
+
+    public async Task ToolbarClick(Syncfusion.Blazor.Navigations.ClickEventArgs args)
     {
         var parameters = new ModalParameters();
+
         if (args.Item.Id == "GridYear_pdfexport")
         {
-            await this.Grid.ExportToPdfAsync();
+            await Grid.ExportToPdfAsync();
         }
-        if (args.Item.Id == "GridYear_excelexport")
+        else if (args.Item.Id == "GridYear_excelexport")
         {
-            await this.Grid.ExportToExcelAsync();
+            await Grid.ExportToExcelAsync();
         }
-        if (args.Item.Id == "GridYear_csvexport")
+        else if (args.Item.Id == "GridYear_csvexport")
         {
-            await this.Grid.ExportToCsvAsync();
+            await Grid.ExportToCsvAsync();
         }
-        if (args.Item.Id == "Add")
+        else if (args.Item.Id == "Add")
         {
             YearModel = new YearItemViewModel();
             parameters.Add("YearModel", YearModel);
 
             var modal = ModalService.Show<YearWindow>("New EDI Year", parameters);
             var result = await modal.Result;
-            NewWindowModalClosed(result);
-            //Modal.OnClose += NewWindowModalClosed;
+            await NewWindowModalClosed(result);
         }
+
         if (args.Item.Id == "Edit")
         {
-            YearModel = new YearItemViewModel();
-            var rowdata = this.years.Where(t => t.Id == rowid).FirstOrDefault();
+            // Ask the grid what is selected (more reliable than RowSelected)
+            var selected = await Grid.GetSelectedRecordsAsync();
 
-            if (rowdata != null)
+            var rowdata = selected?.FirstOrDefault();
+            if (rowdata == null)
             {
-                YearModel.Ediyear = rowdata.Ediyear;
-                YearModel.Id = rowdata.Id;
-                YearModel.Alberta = rowdata.Alberta;
-                YearModel.BritishColumbia = rowdata.BritishColumbia;
-                YearModel.FirstNations = rowdata.FirstNations;
-                YearModel.Manitoba = rowdata.Manitoba;
-                YearModel.MCFN = rowdata.MCFN;
-                YearModel.NewBrunswick = rowdata.NewBrunswick;
-                YearModel.NewfoundlandandLabrador = rowdata.NewfoundlandandLabrador;
-                YearModel.NewYork = rowdata.NewYork;
-                YearModel.NovaScotia = rowdata.NovaScotia;
-                YearModel.Nunavut = rowdata.Nunavut;
-                YearModel.Ontario = rowdata.Ontario;
-                YearModel.PrinceEdwardIsland = rowdata.PrinceEdwardIsland;
-                YearModel.Quebec = rowdata.Quebec;
-                YearModel.Saskatchewan = rowdata.Saskatchewan;
-                YearModel.YukonTerritory = rowdata.YukonTerritory;
-                YearModel.NorthwestTerritories = rowdata.NorthwestTerritories;
-                parameters.Add("YearModel", YearModel);
+                toastService.ShowError("Please select a year to edit.");
 
-                var modal = ModalService.Show<YearWindow>("Edit EDI Year", parameters);
-                var result = await modal.Result;
-                ExistWindowModalClosed(result);
-                //*Modal.OnClose += ExistWindowModalClosed;
+                rowid = 0;
+                await Grid.ClearSelectionAsync();
+
+                return;
             }
+
+            YearModel = new YearItemViewModel
+                {
+                    Id = rowdata.Id,
+                    Ediyear = rowdata.Ediyear,
+                    Alberta = rowdata.Alberta,
+                    BritishColumbia = rowdata.BritishColumbia,
+                    FirstNations = rowdata.FirstNations,
+                    Manitoba = rowdata.Manitoba,
+                    MCFN = rowdata.MCFN,
+                    NewBrunswick = rowdata.NewBrunswick,
+                    NewfoundlandandLabrador = rowdata.NewfoundlandandLabrador,
+                    NewYork = rowdata.NewYork,
+                    NovaScotia = rowdata.NovaScotia,
+                    Nunavut = rowdata.Nunavut,
+                    Ontario = rowdata.Ontario,
+                    PrinceEdwardIsland = rowdata.PrinceEdwardIsland,
+                    Quebec = rowdata.Quebec,
+                    Saskatchewan = rowdata.Saskatchewan,
+                    YukonTerritory = rowdata.YukonTerritory,
+                    NorthwestTerritories = rowdata.NorthwestTerritories
+                };
+
+            parameters = new ModalParameters();
+            parameters.Add("YearModel", YearModel);
+
+            var modal = ModalService.Show<YearWindow>("Edit EDI Year", parameters);
+            var result = await modal.Result;
+            await ExistWindowModalClosed(result);
         }
-        if (args.Item.Id == "GridYear_delete")
+
+        //else if (args.Item.Id == "GridYear_delete")
+        else if (args.Item.Id == "DeleteCustom")
         {
+            // Safer: pull selection from grid
+            var selected = await Grid.GetSelectedRecordsAsync();
+            var rowdata = selected?.FirstOrDefault();
+
+            if (rowdata == null)
+            {
+                toastService.ShowError("Please select a year to delete.");
+                return;
+            }
+
+            rowid = rowdata.Id;
+
             var modal = ModalService.Show<ConfirmDelete>("Confirm Delete");
             var result = await modal.Result;
 
-            ConfirmDeleteModalClosed(result);
+            await ConfirmDeleteModalClosed(result);
         }
     }
 
-
-    async void NewWindowModalClosed(Blazored.Modal.Services.ModalResult modalResult)
+    private async Task NewWindowModalClosed(Blazored.Modal.Services.ModalResult modalResult)
     {
+        if (modalResult.Cancelled)
+            return;
+
         if (modalResult.Data is YearItemViewModel)
         {
-            YearModel = (YearItemViewModel)modalResult.Data;
+            // simplest + safest: reload from DB (ensures new ID is present and list is consistent)
+            await LoadYearsAsync();
 
-            var allyears = await Task.FromResult(dbContext.Years.OrderBy(p => p.Ediyear).ToList());
+            toastService.ShowSuccess("Year created successfully.");
 
-            List<YearItemViewModel> sivm = new List<YearItemViewModel>();
-
-            foreach (var year in allyears)
-            {
-                var ayear = new YearItemViewModel();
-
-                ayear.Id = year.Id;
-                ayear.Ediyear = year.Ediyear;
-                ayear.Alberta = year.Alberta.HasValue ? year.Alberta.Value : false;
-                ayear.BritishColumbia = year.BritishColumbia.HasValue ? year.BritishColumbia.Value : false;
-                ayear.FirstNations = year.FirstNations.HasValue ? year.FirstNations.Value : false;
-                ayear.Manitoba = year.Manitoba.HasValue ? year.Manitoba.Value : false;
-                ayear.MCFN = year.MCFN.HasValue ? year.MCFN.Value : false;
-                ayear.NewBrunswick = year.NewBrunswick.HasValue ? year.NewBrunswick.Value : false;
-                ayear.NewfoundlandandLabrador = year.NewfoundlandandLabrador.HasValue ? year.NewfoundlandandLabrador.Value : false;
-                ayear.NewYork = year.NewYork.HasValue ? year.NewYork.Value : false;
-                ayear.NovaScotia = year.NovaScotia.HasValue ? year.NovaScotia.Value : false;
-                ayear.Nunavut = year.Nunavut.HasValue ? year.Nunavut.Value : false;
-                ayear.Ontario = year.Ontario.HasValue ? year.Ontario.Value : false;
-                ayear.PrinceEdwardIsland = year.PrinceEdwardIsland.HasValue ? year.PrinceEdwardIsland.Value : false;
-                ayear.Quebec = year.Quebec.HasValue ? year.Quebec.Value : false;
-                ayear.Saskatchewan = year.Saskatchewan.HasValue ? year.Saskatchewan.Value : false;
-                ayear.YukonTerritory = year.YukonTerritory.HasValue ? year.YukonTerritory.Value : false;
-                ayear.NorthwestTerritories = year.NorthwestTerritories.HasValue ? year.NorthwestTerritories.Value : false;
-
-                sivm.Add(ayear);
-            }
-
-            years = sivm;
+            if (Grid != null)
+                await Grid.Refresh();
         }
 
-        //*Modal.OnClose -= NewWindowModalClosed;
-        this.Grid.Refresh();
 
-        StateHasChanged();
-        this.rowid = 0;
+        rowid = 0;
+        await Grid.ClearSelectionAsync();
+
+//        await InvokeAsync(StateHasChanged);
     }
 
-    void ExistWindowModalClosed(Blazored.Modal.Services.ModalResult modalResult)
+
+
+    private async Task ExistWindowModalClosed(Blazored.Modal.Services.ModalResult modalResult)
     {
-        if (modalResult.Data is YearItemViewModel)
+        if (modalResult.Cancelled)
+            return;
+
+        if (modalResult.Data is YearItemViewModel updated)
         {
-            YearModel = (YearItemViewModel)modalResult.Data;
-
-            var tmp = new List<YearItemViewModel>();
-
-            foreach (var item in this.years)
+            var existing = years?.FirstOrDefault(y => y.Id == updated.Id);
+            if (existing != null)
             {
-                if (item.Id == YearModel.Id)
-                {
-                    item.Ediyear = YearModel.Ediyear;
-                    item.Alberta = YearModel.Alberta;
-                    item.BritishColumbia = YearModel.BritishColumbia;
-                    item.FirstNations = YearModel.FirstNations;
-                    item.Manitoba = YearModel.Manitoba;
-                    item.MCFN = YearModel.MCFN;
-                    item.NewBrunswick = YearModel.NewBrunswick;
-                    item.NewfoundlandandLabrador = YearModel.NewfoundlandandLabrador;
-                    item.NewYork = YearModel.NewYork;
-                    item.NovaScotia = YearModel.NovaScotia;
-                    item.Nunavut = YearModel.Nunavut;
-                    item.Ontario = YearModel.Ontario;
-                    item.PrinceEdwardIsland = YearModel.PrinceEdwardIsland;
-                    item.Quebec = YearModel.Quebec;
-                    item.Saskatchewan = YearModel.Saskatchewan;
-                    item.YukonTerritory = YearModel.YukonTerritory;
-                    item.NorthwestTerritories = YearModel.NorthwestTerritories;
-                }
-                tmp.Add(item);
+                existing.Ediyear = updated.Ediyear;
+                existing.Alberta = updated.Alberta;
+                existing.BritishColumbia = updated.BritishColumbia;
+                existing.FirstNations = updated.FirstNations;
+                existing.Manitoba = updated.Manitoba;
+                existing.MCFN = updated.MCFN;
+                existing.NewBrunswick = updated.NewBrunswick;
+                existing.NewfoundlandandLabrador = updated.NewfoundlandandLabrador;
+                existing.NewYork = updated.NewYork;
+                existing.NovaScotia = updated.NovaScotia;
+                existing.Nunavut = updated.Nunavut;
+                existing.Ontario = updated.Ontario;
+                existing.PrinceEdwardIsland = updated.PrinceEdwardIsland;
+                existing.Quebec = updated.Quebec;
+                existing.Saskatchewan = updated.Saskatchewan;
+                existing.YukonTerritory = updated.YukonTerritory;
+                existing.NorthwestTerritories = updated.NorthwestTerritories;
             }
 
-            this.years = tmp;
+            // keep sorted by Ediyear
+            years = years.OrderBy(y => y.Ediyear).ToList();
+
+            toastService.ShowSuccess("Year updated successfully.");
+
+            if (Grid != null)
+                await Grid.Refresh();
         }
-        //*Modal.OnClose -= ExistWindowModalClosed;
 
-        this.rowid = 0;
-        this.Grid.Refresh();
 
-        StateHasChanged();
+        rowid = 0;
+        await Grid.ClearSelectionAsync();
+
+//        await InvokeAsync(StateHasChanged);
     }
 
-    async void ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
+
+
+    private async Task ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
     {
-        if (!modalResult.Cancelled)
+        if (modalResult.Cancelled)
+            return;
+
+        // If referenced by a school, block delete and show the first school name
+        var schoolName = await dbContext.Schools
+            .AsNoTracking()
+            .Where(s => s.YearId == rowid)
+            .Select(s => s.SchoolName)
+            .FirstOrDefaultAsync();
+
+        if (!string.IsNullOrEmpty(schoolName))
         {
-            var schools = dbContext.Schools.Where(p => p.YearId == this.rowid).ToList();
-
-            if (schools != null && schools.Count() > 0)
-            {
-                toastService.ShowError("This item is referenced by school - " + schools.First().SchoolName);
-            }
-            else
-            {
-                await yearService.DeleteYearAsync(this.rowid);
-
-                var tmp = new List<YearItemViewModel>();
-                foreach (var item in years)
-                {
-                    if (item.Id != rowid)
-                        tmp.Add(item);
-                }
-                this.years = tmp;
-                this.rowid = 0;
-
-                //this.Grid.Refresh();
-                StateHasChanged();
-            }
+            toastService.ShowError("This item is referenced by school - " + schoolName);
+            return;
         }
 
-        //*Modal.OnClose -= ConfirmDeleteModalClosed;
+        await yearService.DeleteYearAsync(rowid);
+
+        years = years.Where(y => y.Id != rowid).ToList();
+        rowid = 0;
+
+        toastService.ShowSuccess("Year deleted successfully.");
+
+        if (Grid != null)
+            await Grid.Refresh();
+
+        await InvokeAsync(StateHasChanged);
     }
 
-    private async void RecordDoubleClickHandler(RecordDoubleClickEventArgs<YearItemViewModel> args)
+
+    private async Task RecordDoubleClickHandler(RecordDoubleClickEventArgs<YearItemViewModel> args)
     {
         var parameters = new ModalParameters();
         YearModel = new YearItemViewModel();
@@ -353,7 +370,7 @@
 
             var modal = ModalService.Show<YearWindow>("Edit EDI Year", parameters);
             var result = await modal.Result;
-            ExistWindowModalClosed(result);
+            await ExistWindowModalClosed(result);
         }
     }
 }

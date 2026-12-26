@@ -1,0 +1,15 @@
+﻿
+.sidebar2026 {
+    height: calc(100vh - var(--header-height));
+    position: sticky;
+    top: var(--header-height);
+    padding: 10px 8px;
+}
+
+.tree-active {
+    font-weight: 700;
+    color: #0d6efd;
+    background: rgba(13, 110, 253, 0.12);
+    padding: 2px 6px;
+    border-radius: 6px;
+}

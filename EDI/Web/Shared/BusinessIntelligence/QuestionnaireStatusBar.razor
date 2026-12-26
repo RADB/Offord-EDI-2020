@@ -60,6 +60,22 @@
 
     }
 
+    // Recompute whenever parent parameters change
+    protected override void OnParametersSet()
+    {
+        if (Total > 0)
+        {
+            CompletePercent = MathService.GetPercent(Complete, Total);
+            InprogressPercent = MathService.GetPercent(Inprogress, Total);
+            NotStartedPercent = MathService.GetPercent(New, Total);
+        }
+        else
+        {
+            CompletePercent = InprogressPercent = NotStartedPercent = 0;
+        }
+    }
+
+
     private string Translate(string word)
     {
         return sharedService.GetTranslate(word);

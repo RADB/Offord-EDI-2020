@@ -26,6 +26,7 @@ using Microsoft.AspNetCore.Hosting;
 using System.Reflection;
 using EDI.Web.Lib;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.AspNetCore.Components.Authorization;
 using NPOI.SS.UserModel;
 using NPOI.XSSF.UserModel;
@@ -39,6 +40,7 @@ using EDI.Web.Data;
 using System.Data;
 using Microsoft.Data.SqlClient;
 using System.Dynamic;
+using MessagePack;
 
 namespace EDI.Web.Services
 {
@@ -82,9 +84,13 @@ namespace EDI.Web.Services
         private readonly IEmailSender _emailSender;
         private UserSettings _userSettings { get; set; }
         private LanguageSettings _languageSettings { get; set; }
-
+        private readonly IMemoryCache _cache;
         private const int TOKEN_REPLACEMENT_IN_SECONDS = 10 * 60;
         private static string AccessToken { get; set; }
+        private const string FrenchTranslationsCacheKey = "translations:fr:dict";      
+        private const string CacheKey_YearId = "config:YearId";
+        private const string CacheKey_SystemYearValue = "config:SystemYearValue";
+        private readonly IDbContextFactory<ServiceContext> _dbFactory;
 
         public SharedService(
             ILoggerFactory loggerFactory,
@@ -125,6 +131,8 @@ namespace EDI.Web.Services
             AppIdentityDbContext identityContext,
             UserSettings UserSettings,
             LanguageSettings languageSettings,
+            IMemoryCache cache,
+            IDbContextFactory<ServiceContext> dbFactory,
             IOptions<EDIAppSettings> settings)
         {
             _logger = loggerFactory.CreateLogger<AccountService>();
@@ -164,6 +172,8 @@ namespace EDI.Web.Services
             _emailSender = emailSender;
             _userSettings = UserSettings;
             _languageSettings = languageSettings;
+            _cache = cache;
+            _dbFactory = dbFactory;
             EDIAppSettings = settings.Value;
         }
         /*public List<LookupSetOption> GetLookupSetOptions(int LookupSetId)
@@ -184,40 +194,92 @@ namespace EDI.Web.Services
             
             return newPath;
         }
-            
-        public async Task<IEnumerable<SelectListItem>> GetCountries()
+
+        private int GetYearIdCached()
         {
-            
-            WriteLogs("GetCountries started by:" + _userSettings.UserName, true);
-
-            try
+            // Cache the configured EDI year value (string) from SystemConfigurations
+            var yearValue = _cache.GetOrCreate(CacheKey_SystemYearValue, entry =>
             {
-                var countries = await _countryRepository.ListAllAsync();
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(12);
+                entry.SlidingExpiration = TimeSpan.FromHours(2);
 
-                var items = new List<SelectListItem>
-                {
-                    new SelectListItem() { Value = "0", Text = "Choose One...", Selected = true }
-                };
-                var ordered = countries.OrderBy(t => t.English);
+                // NOTE: AsNoTracking reduces overhead
+                return _dbContext.SystemConfigurations
+                    .AsNoTracking()
+                    .Where(s => s.FieldName == "Year")
+                    .Select(s => s.FieldValue)
+                    .SingleOrDefault();
+            });
 
-                foreach (Country org in ordered)
-                {
-                    items.Add(new SelectListItem() { Value = org.Id.ToString(), Text = org.English });
-                }
+            if (string.IsNullOrWhiteSpace(yearValue))
+                return 0;
 
-                return items;
-            }
-            catch (Exception ex)
+            // Cache the derived YearId from LUData.Years
+            return _cache.GetOrCreate(CacheKey_YearId, entry =>
             {
-                WriteLogs("GetCountries failed:" + ex.Message, false);
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(12);
+                entry.SlidingExpiration = TimeSpan.FromHours(2);
 
-                var vm = new List<SelectListItem>();
+                // Your Years.Ediyear is smallint nullable in the SQL shown
+                if (!short.TryParse(yearValue, out var ediYear))
+                    return 0;
 
-                return vm;
-            }
+                return _dbContext.Years
+                    .AsNoTracking()
+                    .Where(y => y.Ediyear == ediYear)
+                    .Select(y => y.Id)
+                    .SingleOrDefault();
+            });
         }
 
-        public async Task<IEnumerable<SelectListItem>> GetProvinces(int countryid)
+        /// <summary>
+        /// Call this after an admin changes the configured "Year"
+        /// so users pick up the new year immediately.
+        /// </summary>
+        public void InvalidateYearCache()
+        {
+            _cache.Remove(CacheKey_SystemYearValue);
+            _cache.Remove(CacheKey_YearId);
+        }
+
+public async Task<IEnumerable<SelectListItem>> GetCountries()
+    {
+        WriteLogs("GetCountries started by:" + _userSettings.UserName, true);
+
+        // CountryId is int (non-nullable) in SchoolItemViewModel => use "0"
+        var items = new List<SelectListItem>
+    {
+        new SelectListItem { Value = "0", Text = "Choose One...", Selected = true }
+    };
+
+        try
+        {
+            var yearId = _userSettings.YearId;
+
+            await using var ctx = await _dbFactory.CreateDbContextAsync();
+
+            var rows = await ctx.Countries
+                .AsNoTracking()
+                .Where(c => c.YearId == yearId)          // ✅ filter by user session year
+                .OrderBy(c => c.English)
+                .Select(c => new SelectListItem
+                {
+                    Value = c.Id.ToString(),
+                    Text = c.English
+                })
+                .ToListAsync();
+
+            items.AddRange(rows);
+            return items;
+        }
+        catch (Exception ex)
+        {
+            WriteLogs("GetCountries failed: " + ex, false);
+            return items; // always return at least "Choose One..."
+        }
+    }
+
+    public async Task<IEnumerable<SelectListItem>> GetProvinces(int countryid)
         {
             
             WriteLogs("GetProvinces started by:" + _userSettings.UserName, true);
@@ -256,94 +318,238 @@ namespace EDI.Web.Services
 
         public async Task<IEnumerable<SelectListItem>> GetSites()
         {
-            
             WriteLogs("GetSites started by:" + _userSettings.UserName, true);
 
             try
             {
-                var sites = _siteRepository.ListAllSites().Where(t=>t.YearId == _userSettings.YearId).OrderBy(t => t.SiteNumber);
+                var yearId = _userSettings.YearId;
 
-                var items = new List<SelectListItem>
-                {
-                    new SelectListItem() { Value = null, Text = "Choose One...", Selected = true }
-                };
+                // Optional cache: Sites list is small and doesn't change often
+                var cacheKey = $"sites:selectlist:year:{yearId}";
 
-                foreach (var site in sites)
+                if (_cache.TryGetValue(cacheKey, out List<SelectListItem> cached))
+                    return cached;
+
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
+
+                // Query only what you need for the dropdown
+                var items = await ctx.Sites
+                    .AsNoTracking()
+                    .Where(s => s.YearId == yearId)
+                    .OrderBy(s => s.SiteNumber)
+                    .Select(s => new SelectListItem
+                    {
+                        Value = s.Id.ToString(),
+                        Text = s.SiteNumber
+                    })
+                    .ToListAsync();
+
+                // For int? binding: empty string => null
+                items.Insert(0, new SelectListItem
                 {
-                    items.Add(new SelectListItem() { Value = site.Id.ToString(), Text = site.SiteNumber });
-                }
+                    Value = "0",
+                    Text = "Choose One...",
+                    Selected = true
+                });
+
+                // Cache for a short time (tune as desired)
+                _cache.Set(cacheKey, items, new MemoryCacheEntryOptions
+                {
+                    SlidingExpiration = TimeSpan.FromMinutes(30),
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6)
+                });
 
                 return items;
             }
             catch (Exception ex)
             {
-                WriteLogs("GetSites failed:" + ex.Message, false);
+                // Log full exception so you see stack trace / inner exceptions
+                WriteLogs("GetSites failed: " + ex, false);
 
-                var vm = new List<SelectListItem>();
-
-                return vm;
+                // Always return at least the default option to keep UI sane
+                return new List<SelectListItem>
+        {
+            new SelectListItem { Value = "0", Text = "Choose One...", Selected = true }
+        };
             }
         }
 
+        //public async Task<IEnumerable<SelectListItem>> GetSites()
+        //{
+
+        //    WriteLogs("GetSites started by:" + _userSettings.UserName, true);
+
+        //    try
+        //    {
+        //        var sites = _siteRepository.ListAllSites().Where(t=>t.YearId == _userSettings.YearId).OrderBy(t => t.SiteNumber);
+
+        //        var items = new List<SelectListItem>
+        //        {
+        //            new SelectListItem() { Value = null, Text = "Choose One...", Selected = true }
+        //        };
+
+        //        foreach (var site in sites)
+        //        {
+        //            items.Add(new SelectListItem() { Value = site.Id.ToString(), Text = site.SiteNumber });
+        //        }
+
+        //        return items;
+        //    }
+        //    catch (Exception ex)
+        //    {
+        //        WriteLogs("GetSites failed:" + ex.Message, false);
+
+        //        var vm = new List<SelectListItem>();
+
+        //        return vm;
+        //    }
+        //}
+
+        //public async Task<IEnumerable<SelectListItem>> GetCoordinators()
+        //{
+
+        //    WriteLogs("GetCoordinators started by:" + _userSettings.UserName, true);
+
+        //    try
+        //    {
+        //        var coordinators = _coordinatorRepository.ListAllCoordinators().OrderBy(t => t.CoordinatorName);
+
+        //        var items = new List<SelectListItem>
+        //        {
+        //            new SelectListItem() { Value = null, Text = "Choose One...", Selected = true }
+        //        };
+
+        //        foreach (var coordinator in coordinators)
+        //        {
+        //            items.Add(new SelectListItem() { Value = coordinator.Id.ToString(), Text = coordinator.CoordinatorName });
+        //        }
+
+        //        return items;
+        //    }
+        //    catch (Exception ex)
+        //    {
+        //        WriteLogs("GetCoordinators failed:" + ex.Message, false);
+
+        //        var vm = new List<SelectListItem>();
+
+        //        return vm;
+        //    }
+        //}
+
+
+
         public async Task<IEnumerable<SelectListItem>> GetCoordinators()
         {
-            
             WriteLogs("GetCoordinators started by:" + _userSettings.UserName, true);
 
             try
             {
-                var coordinators = _coordinatorRepository.ListAllCoordinators().OrderBy(t => t.CoordinatorName);
+                var yearId = _userSettings.YearId;
 
-                var items = new List<SelectListItem>
-                {
-                    new SelectListItem() { Value = null, Text = "Choose One...", Selected = true }
-                };
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
 
-                foreach (var coordinator in coordinators)
+                var items = await ctx.Coordinators
+                    .AsNoTracking()
+                    .Where(c => c.YearId == yearId)   // ✅ year is from UserSettings
+                    .OrderBy(c => c.CoordinatorName)
+                    .Select(c => new SelectListItem
+                    {
+                        Value = c.Id.ToString(),
+                        Text = c.CoordinatorName
+                    })
+                    .ToListAsync();
+
+                // ✅ IMPORTANT for int? dropdown binding: empty string binds to null
+                items.Insert(0, new SelectListItem
                 {
-                    items.Add(new SelectListItem() { Value = coordinator.Id.ToString(), Text = coordinator.CoordinatorName });
-                }
+                    Value = "",
+                    Text = "Choose One...",
+                    Selected = true
+                });
 
                 return items;
             }
             catch (Exception ex)
             {
-                WriteLogs("GetCoordinators failed:" + ex.Message, false);
+                // Log full exception so you can see stack trace/inner exceptions
+                WriteLogs("GetCoordinators failed: " + ex, false);
 
-                var vm = new List<SelectListItem>();
-
-                return vm;
+                // Return at least one option so the UI isn't totally blank
+                return new List<SelectListItem>
+        {
+            new SelectListItem { Value = "", Text = "Choose One...", Selected = true }
+        };
             }
         }
 
+
+
+        //public async Task<IEnumerable<SelectListItem>> GetYears()
+        //{
+
+        //    WriteLogs("GetYears started by:" + _userSettings.UserName, true);
+
+        //    try
+        //    {
+        //        var years = _yearRepository.ListAllYears().OrderBy(t => t.Ediyear);
+
+        //        var items = new List<SelectListItem>
+        //        {
+        //            new SelectListItem() { Value = null, Text = "Choose One...", Selected = true }
+        //        };
+
+        //        foreach (var year in years)
+        //        {
+        //            items.Add(new SelectListItem() { Value = year.Id.ToString(), Text = year.Ediyear.Value.ToString() });
+        //        }
+
+        //        return items;
+        //    }
+        //    catch (Exception ex)
+        //    {
+        //        WriteLogs("GetYears failed:" + ex.Message, false);
+
+        //        var vm = new List<SelectListItem>();
+
+        //        return vm;
+        //    }
+        //}
+
         public async Task<IEnumerable<SelectListItem>> GetYears()
         {
-            
             WriteLogs("GetYears started by:" + _userSettings.UserName, true);
 
             try
             {
-                var years = _yearRepository.ListAllYears().OrderBy(t => t.Ediyear);
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
 
-                var items = new List<SelectListItem>
-                {
-                    new SelectListItem() { Value = null, Text = "Choose One...", Selected = true }
-                };
+                var items = await ctx.Years
+                    .AsNoTracking()
+                    .OrderBy(y => y.Ediyear)
+                    .Select(y => new SelectListItem
+                    {
+                        Value = y.Id.ToString(),
+                        Text = y.Ediyear.HasValue ? y.Ediyear.Value.ToString() : ""
+                    })
+                    .ToListAsync();
 
-                foreach (var year in years)
+                items.Insert(0, new SelectListItem
                 {
-                    items.Add(new SelectListItem() { Value = year.Id.ToString(), Text = year.Ediyear.Value.ToString() });
-                }
+                    Value = "",
+                    Text = "Choose One...",
+                    Selected = true
+                });
 
                 return items;
             }
             catch (Exception ex)
             {
-                WriteLogs("GetYears failed:" + ex.Message, false);
+                WriteLogs("GetYears failed: " + ex, false);
 
-                var vm = new List<SelectListItem>();
-
-                return vm;
+                return new List<SelectListItem>
+        {
+            new SelectListItem { Value = "", Text = "Choose One...", Selected = true }
+        };
             }
         }
 
@@ -378,76 +584,147 @@ namespace EDI.Web.Services
             }
         }
 
-        public async Task<IEnumerable<SelectListItem>> GetSchools(int siteid)
+
+        public async Task<IEnumerable<SelectListItem>> GetSchools(int? siteid)
         {
-            
             WriteLogs("GetSchools started by:" + _userSettings.UserName, true);
+
+            // Always include a default option so UI never shows an empty dropdown
+            var defaultList = new List<SelectListItem>
+    {
+            new SelectListItem { Value = "0", Text = "Choose One...", Selected = true }
+    };
 
             try
             {
-                var items = new List<SelectListItem>
-                {
-                    new SelectListItem() { Value = "0", Text = "Choose One...", Selected = true }
-                };
+                if (siteid <= 0)
+                    return defaultList;
 
-                if (siteid > 0)
-                {
-                    var filterSpecification = new SchoolFilterSpecification(siteid, _userSettings.YearId);
-                    var school = await _schoolRepository.ListAsync(filterSpecification);
+                var yearId = _userSettings.YearId;
 
-                    var ordered = school.OrderBy(t => t.SchoolName);
+                // Optional caching: keyed by year + site
+                var cacheKey = $"schools:selectlist:year:{yearId}:site:{siteid}";
+                if (_cache.TryGetValue(cacheKey, out List<SelectListItem> cached))
+                    return cached;
 
-                    foreach (School sch in ordered)
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
+
+                // Query only what we need for the dropdown
+                var items = await ctx.Schools
+                    .AsNoTracking()
+                    .Where(s => s.YearId == yearId && s.SiteId == siteid)
+                    .OrderBy(s => s.SchoolName)
+                    .Select(s => new SelectListItem
                     {
-                        items.Add(new SelectListItem() { Value = sch.Id.ToString(), Text = sch.SchoolName });
-                    }
-                }
+                        Value = s.Id.ToString(),
+                        Text = s.SchoolName
+                    })
+                    .ToListAsync();
+
+                items.Insert(0, defaultList[0]);
+
+                // Cache for a while (tune as needed)
+                _cache.Set(cacheKey, items, new MemoryCacheEntryOptions
+                {
+                    SlidingExpiration = TimeSpan.FromMinutes(30),
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6)
+                });
 
                 return items;
             }
             catch (Exception ex)
             {
-                WriteLogs("GetSchools failed:" + ex.Message, false);
-
-                var vm = new List<SelectListItem>();
-
-                return vm;
+                // Log full exception (includes stack + inner exceptions)
+                WriteLogs("GetSchools failed: " + ex, false);
+                return defaultList;
             }
         }
 
+        //public async Task<IEnumerable<SelectListItem>> GetSchools(int siteid)
+        //{
+
+        //    WriteLogs("GetSchools started by:" + _userSettings.UserName, true);
+
+        //    try
+        //    {
+        //        var items = new List<SelectListItem>
+        //        {
+        //            new SelectListItem() { Value = "0", Text = "Choose One...", Selected = true }
+        //        };
+
+        //        if (siteid > 0)
+        //        {
+        //            var filterSpecification = new SchoolFilterSpecification(siteid, _userSettings.YearId);
+        //            var school = await _schoolRepository.ListAsync(filterSpecification);
+
+        //            var ordered = school.OrderBy(t => t.SchoolName);
+
+        //            foreach (School sch in ordered)
+        //            {
+        //                items.Add(new SelectListItem() { Value = sch.Id.ToString(), Text = sch.SchoolName });
+        //            }
+        //        }
+
+        //        return items;
+        //    }
+        //    catch (Exception ex)
+        //    {
+        //        WriteLogs("GetSchools failed:" + ex.Message, false);
+
+        //        var vm = new List<SelectListItem>();
+
+        //        return vm;
+        //    }
+        //}
+
         public async Task<IEnumerable<SelectListItem>> GetTeachers(int schoolid)
         {
-            
             WriteLogs("GetTeachers started by:" + _userSettings.UserName, true);
+
+            // Always return at least the default option so the UI never goes blank
+            var items = new List<SelectListItem>
+    {
+        new SelectListItem { Value = "0", Text = "Choose One...", Selected = true }
+    };
 
             try
             {
-                var items = new List<SelectListItem>
-                {
-                    new SelectListItem() { Value = null, Text = "Choose One...", Selected = true }
-                }; 
-                
-                if (schoolid > 0)
-                {
-                    var filterSpecification = new TeacherFilterSpecification(schoolid, _userSettings.YearId);
-                    var teachers = await _teacherRepository.ListAsync(filterSpecification);
+                if (schoolid <= 0)
+                    return items;
 
-                    var ordered = teachers.OrderBy(t => t.TeacherName);
+                var yearId = _userSettings.YearId;
 
-                    foreach (Teacher item in ordered)
+                var cacheKey = $"teachers:selectlist:year:{yearId}:school:{schoolid}";
+                if (_cache.TryGetValue(cacheKey, out List<SelectListItem> cached))
+                    return cached;
+
+                await using var ctx = await _dbFactory.CreateDbContextAsync();
+
+                var rows = await ctx.Teachers
+                    .AsNoTracking()
+                    .Where(t => t.YearId == yearId && t.SchoolId == schoolid)
+                    .OrderBy(t => t.TeacherName)
+                    .Select(t => new SelectListItem
                     {
-                        items.Add(new SelectListItem() { Value = item.Id.ToString(), Text = item.TeacherName });
-                    }
-                }
+                        Value = t.Id.ToString(),
+                        Text = t.TeacherName
+                    })
+                    .ToListAsync();
+
+                items.AddRange(rows);
+
+                _cache.Set(cacheKey, items, new MemoryCacheEntryOptions
+                {
+                    SlidingExpiration = TimeSpan.FromMinutes(30),
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6)
+                });
                 return items;
             }
             catch (Exception ex)
             {
-                WriteLogs("GetTeachers failed:" + ex.Message, false);
-
-                var vm = new List<SelectListItem>();
-
-                return vm;
+                // Log full exception to help diagnose issues
+                WriteLogs("GetTeachers failed: " + ex, false);
+                return items;
             }
         }
 
@@ -615,29 +892,156 @@ namespace EDI.Web.Services
             }
         }
 
+        //public string GetTranslate(string english)
+        //{
+        //    if (string.IsNullOrWhiteSpace(english))
+        //        return string.Empty;
+
+        //    // Normalize to reduce cache misses from accidental whitespace
+        //    english = english.Trim();
+
+        //    // English UI => no DB, no cache needed
+        //    if (!string.Equals(_userSettings.Language, "French", StringComparison.OrdinalIgnoreCase))
+        //        return english;
+
+        //    // Load dictionary once into IMemoryCache
+        //    var dict = _cache.GetOrCreate(FrenchTranslationsCacheKey, entry =>
+        //    {
+        //        entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(12);
+        //        entry.SlidingExpiration = TimeSpan.FromHours(2);
+
+        //        // 1 query pulls all translations (English/French)
+        //        var rows = _dbContext.Translations
+        //            .AsNoTracking()
+        //            .Select(t => new { t.English, t.French })
+        //            .ToList();
+
+        //        // Build a case-insensitive dictionary, guard duplicates
+        //        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        //        foreach (var r in rows)
+        //        {
+        //            if (string.IsNullOrWhiteSpace(r?.English))
+        //                continue;
+
+        //            var key = r.English.Trim();
+
+        //            // Prefer a non-empty French translation, but always keep a value
+        //            var value = string.IsNullOrWhiteSpace(r.French) ? key : r.French.Trim();
+
+        //            // If duplicates exist, keep the first non-empty French encountered
+        //            if (!map.TryGetValue(key, out var existing) || string.IsNullOrWhiteSpace(existing))
+        //            {
+        //                map[key] = value;
+        //            }
+        //        }
+
+        //        return map;
+        //    });
+
+        //    // Lookup in memory
+        //    return dict.TryGetValue(english, out var french) && !string.IsNullOrWhiteSpace(french)
+        //        ? french
+        //        : english;
+        //}
+
+
         public string GetTranslate(string english)
         {
-            if (string.IsNullOrEmpty(english))
+            if (string.IsNullOrWhiteSpace(english))
                 return string.Empty;
-            else
+
+            english = english.Trim();
+
+            if (!string.Equals(_userSettings.Language, "French", StringComparison.OrdinalIgnoreCase))
+                return english;
+
+            var lazy = _cache.GetOrCreate(FrenchTranslationsCacheKey, entry =>
             {
-                if (_userSettings.Language == "French")
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(12);
+                entry.SlidingExpiration = TimeSpan.FromHours(2);
+
+                return new Lazy<Dictionary<string, string>>(() =>
                 {
-                    var optionsBuilder = new DbContextOptionsBuilder<ServiceContext>();
-                    optionsBuilder.UseSqlServer(ConnectionStrings.ServiceConnection());
-                    using (ServiceContext servicecontext = new ServiceContext(optionsBuilder.Options))
+                    var rows = _dbContext.Translations
+                        .AsNoTracking()
+                        .Where(t => t.English != null && t.English != "")
+                        .Select(t => new { t.English, t.French })
+                        .ToList();
+
+                    var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var r in rows)
                     {
-                        var translate = servicecontext.Translations.Where(e => e.English == english).FirstOrDefault();
-                        if (translate == null || string.IsNullOrEmpty(translate.French))
-                            return english;
-                        else
-                            return translate.French;
+                        var key = r.English.Trim();
+                        var value = string.IsNullOrWhiteSpace(r.French) ? key : r.French.Trim();
+
+                        if (!map.TryGetValue(key, out var existing) || string.IsNullOrWhiteSpace(existing))
+                            map[key] = value;
                     }
-                }
-                else
-                    return english;
-            }            
+
+                    return map;
+                });
+            });
+
+            var dict = lazy.Value;
+
+            return dict.TryGetValue(english, out var french) && !string.IsNullOrWhiteSpace(french)
+                ? french
+                : english;
         }
+
+
+        public string GetTranslateNewSingle(string english)
+        {
+            if (string.IsNullOrWhiteSpace(english))
+                return string.Empty;
+
+            english = english.Trim();
+
+            if (!string.Equals(_userSettings.Language, "French", StringComparison.OrdinalIgnoreCase))
+                return english;
+
+            var cacheKey = $"translate:fr:{english}";
+
+            return _cache.GetOrCreate(cacheKey, entry =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(12);
+                entry.SlidingExpiration = TimeSpan.FromHours(2);
+
+                var french = _dbContext.Translations
+                    .AsNoTracking()
+                    .Where(t => t.English == english)
+                    .Select(t => t.French)
+                    .FirstOrDefault();
+
+                return string.IsNullOrWhiteSpace(french) ? english : french;
+            })!;
+        }
+
+        //public string GetTranslateOld(string english)
+        //{
+        //    if (string.IsNullOrEmpty(english))
+        //        return string.Empty;
+        //    else
+        //    {
+        //        if (_userSettings.Language == "French")
+        //        {
+        //            var optionsBuilder = new DbContextOptionsBuilder<ServiceContext>();
+        //            optionsBuilder.UseSqlServer(ConnectionStrings.ServiceConnection());
+        //            using (ServiceContext servicecontext = new ServiceContext(optionsBuilder.Options))
+        //            {
+        //                var translate = servicecontext.Translations.Where(e => e.English == english).FirstOrDefault();
+        //                if (translate == null || string.IsNullOrEmpty(translate.French))
+        //                    return english;
+        //                else
+        //                    return translate.French;
+        //            }
+        //        }
+        //        else
+        //            return english;
+        //    }            
+        //}
 
         public string GetImagePath()
         {
@@ -1050,58 +1454,125 @@ namespace EDI.Web.Services
 
         public void InitializeUserSettings(string username)
         {
-            var user1 = _identityContext.Users.Where(p => p.UserName == username).FirstOrDefault();
-            var userrole = _identityContext.UserRoles.Where(p => p.UserId == user1.Id).FirstOrDefault();
 
-            var role = _identityContext.Roles.Where(p => p.Id == userrole.RoleId).FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(username))
+                return;
 
-            var predicate = "FieldName==\"Year\"";
-            var year = _dbContext.SystemConfigurations.Where(predicate).Single().FieldValue;
-            predicate = "EDIYear == " + year;
+            // 1) Load the user (Identity DB) - no tracking
+            var user = _userManager.Users.AsNoTracking()
+                .FirstOrDefault(u => u.NormalizedUserName == _userManager.NormalizeName(username));
 
-            var province = _dbContext.Provinces.Where(p => p.Id == user1.ProvinceID).FirstOrDefault();
-            //TODO check to see if ProvinceID is null - causes app to crash if null
+            if (user == null)
+                return;
 
-            _userSettings.YearId = _dbContext.Years.Where(predicate).Single().Id;
-            _userSettings.UserName = user1.UserName;
+            // 2) Get role name in ONE query (join UserRoles -> Roles)
+            var roleName =
+                (from ur in _identityContext.UserRoles.AsNoTracking()
+                 join r in _identityContext.Roles.AsNoTracking() on ur.RoleId equals r.Id
+                 where ur.UserId == user.Id
+                 select r.Name)
+                .FirstOrDefault();
+
+            // 3) Determine YearId from cached config (SystemConfigurations -> Years)
+            var yearId = GetYearIdCached();
+
+            // 4) Load HasTestData session setting (no tracking)
+            var hasTestDataValue = _dbContext.UserSessions
+                .AsNoTracking()
+                .Where(s => s.FieldName == "HasTestData" && s.UserID == user.Id)
+                .Select(s => s.FieldValue)
+                .FirstOrDefault();
+
+            var hasTestData = false;
+            if (!string.IsNullOrWhiteSpace(hasTestDataValue))
+                bool.TryParse(hasTestDataValue, out hasTestData);
+
+            // 5) Initialize UserSettings (no DB calls here)
+            _userSettings.YearId = yearId;
+            _userSettings.UserName = user.UserName;
             _userSettings.IsAuthenticated = true;
-            _userSettings.UserID = user1.Id;
-            _userSettings.FirstName = user1.FirstName;
-            _userSettings.LastName = user1.LastName;
+            _userSettings.UserID = user.Id;
+            _userSettings.FirstName = user.FirstName;
+            _userSettings.LastName = user.LastName;
+
             _userSettings.IsAdmin = false;
             _userSettings.IsCoordinator = false;
             _userSettings.IsTeacher = false;
+
             _userSettings.QuestionsCompleted = 0;
             _userSettings.QuestionsRequired = 0;
-            _userSettings.QuestionsTotal = 0;            
-            _userSettings.Language = user1.Language == null ? "English" : user1.Language;
+            _userSettings.QuestionsTotal = 0;
 
-            var hastestdata = _dbContext.UserSessions.Where(p => p.FieldName == "HasTestData" && p.UserID == user1.Id).FirstOrDefault();
-            _userSettings.HasTestData = hastestdata != null ? bool.Parse(hastestdata.FieldValue) : false;
+            _userSettings.Language = string.IsNullOrWhiteSpace(user.Language) ? "English" : user.Language;
+            _userSettings.HasTestData = hasTestData;
 
-            if (role.Name == "Teacher")
+            // 6) Branch by role (minimize DB work)
+            if (string.Equals(roleName, "Teacher", StringComparison.OrdinalIgnoreCase))
             {
-                var teacher = _dbContext.Teachers.Where(s => s.UserId == _userSettings.UserID && s.YearId == _userSettings.YearId)
-                            .Include(s => s.School)
-                            .ThenInclude(ts => ts.Province).FirstOrDefault();
+                // Pull ONLY what you need: TeacherId + Province name in one query
+                var teacherInfo = _dbContext.Teachers
+                    .AsNoTracking()
+                    .Where(t => t.UserId == user.Id && t.YearId == yearId)
+                    .Select(t => new
+                    {
+                        TeacherId = t.Id,
+                        ProvinceEnglish = t.School.Province.English
+                    })
+                    .FirstOrDefault();
 
-                if (teacher != null)
+                if (teacherInfo != null)
                 {
                     _userSettings.IsTeacher = true;
-                    _userSettings.Province = teacher.School.Province.English.Replace(" ", "");
-                    _userSettings.TeacherId = teacher.Id;
+                    _userSettings.TeacherId = teacherInfo.TeacherId;
+
+                    // Maintain your existing normalization (remove spaces)
+                    _userSettings.Province = (teacherInfo.ProvinceEnglish ?? "")
+                        .Replace(" ", "");
+                }
+            }
+            else if (string.Equals(roleName, "Administrator", StringComparison.OrdinalIgnoreCase))
+            {
+                _userSettings.IsAdmin = true;
+
+                // ProvinceID can be null; handle safely to avoid the "WHERE 0=1" query
+                if (user.ProvinceID.HasValue)
+                {
+                    var provinceName = _dbContext.Provinces
+                        .AsNoTracking()
+                        .Where(p => p.Id == user.ProvinceID.Value)
+                        .Select(p => p.English)
+                        .FirstOrDefault();
+
+                    _userSettings.Province = (provinceName ?? "").Replace(" ", "");
+                }
+                else
+                {
+                    _userSettings.Province = string.Empty;
                 }
             }
             else
             {
-                if (role.Name == "Administrator")
+                _userSettings.IsCoordinator = true;
+
+                // If coordinators also need province, you can optionally populate it here.
+                // Otherwise leave as-is.
+                if (user.ProvinceID.HasValue)
                 {
-                    _userSettings.IsAdmin = true;
-                    _userSettings.Province = province.English.Replace(" ", "");
+                    var provinceName = _dbContext.Provinces
+                        .AsNoTracking()
+                        .Where(p => p.Id == user.ProvinceID.Value)
+                        .Select(p => p.English)
+                        .FirstOrDefault();
+
+                    _userSettings.Province = (provinceName ?? "").Replace(" ", "");
                 }
                 else
-                    _userSettings.IsCoordinator = true;
+                {
+                    _userSettings.Province = string.Empty;
+                }
             }
+
+            
         }
 
         public string GeneratePassword(int id)

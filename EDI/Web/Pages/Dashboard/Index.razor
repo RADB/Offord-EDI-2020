@@ -1,5 +1,5 @@
 ﻿@page "/Dashboard/index"
-@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Authorization;
 @using EDI.Web.Data
 @using System.Data;
 @using EDI.Web.Shared.BusinessIntelligence
@@ -11,6 +11,8 @@
 @using Microsoft.Extensions.Configuration
 @using Serilog;
 @using Syncfusion.Blazor.Buttons
+@using StackExchange.Profiling
+
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject NavigationManager NavigationManager;
 @inject ServiceContext dbContext;
@@ -210,204 +212,200 @@
 
     protected override async Task OnInitializedAsync()
     {
-        if (!UserSettings.IsAuthenticated)
+        //Log.Information("Dashboard: MiniProfiler.Current is null? {IsNull}", MiniProfiler.Current == null);
+        using (MiniProfiler.Current.Step("Dashboard: OnInitializedAsync"))
         {
-            NavigationManager.NavigateTo("./login");
-        }
-        else
-        {
-            @if (UserSettings.IsAdmin)
+            if (!UserSettings.IsAuthenticated)
             {
-                SqlConnection conn = new SqlConnection(Configuration.GetConnectionString("ServiceConnection"));
-                conn.Open();
-                {
-                    // create the command object -
-                    // DataTable dt = new DataTable();
-                    SqlCommand sqlComm = new SqlCommand("[Reports].[DashboardData]", conn);
-
-                    // Add Parameters
-                    sqlComm.Parameters.AddWithValue("@IncludeTestData", UserSettings.HasTestData);                    
-
-                    sqlComm.CommandType = CommandType.StoredProcedure;
-                    
-                    SqlDataReader reader = sqlComm.ExecuteReader();
-
-                    // sqlComm.ExecuteNonQuery();
-
-                    //SqlDataAdapter da = new SqlDataAdapter(sqlComm);
-                    //da.Fill(dt);
-                    //foreach (DataRow dr in dt.Rows)
-                    //{
-                    //    if (dr[0].ToString() != string.Empty)
-                    //    {
-                    //        var p = new Parameter();
-                    //        p.Name = Convert.ToString(dr[0]);
-                    //        p.DataType = Convert.ToString(dr[1]);
-                    //        p.IntValue = 0;
-                    //        p.StringValue = string.Empty;
-                    //        p.DateValue = DateTime.Now;
-
-                    //        Report.Parameters.Add(p);
-                    //    }
-                    //}
-
-                    while (reader.Read())
-                    {
-                        siteCount = (int)reader["Sites"];
-                        schoolCount = (int)reader["Schools"];
-                        teacherCount = (int)reader["Teachers"];
-                        childCount = (int)reader["Children"];
-
-                        ChildrenNew = (int)reader["ChildrenNew"];
-                        ChildrenInprogress = (int)reader["ChildrenIP"];
-                        ChildrenCompleted = (int)reader["ChildrenComplete"];
-    
-                        TeacherNew = (int)reader["TeachersNew"];
-                        TeacherInprogress = (int)reader["TeachersIP"];
-                        TeacherCompleted = (int)reader["TeachersComplete"];
-                    }
-                    if (reader != null)
-				        reader.Close();				                    
-                }
-                if (conn != null)
-                    conn.Close();
-
-                //var predicate = "yearid ==" + UserSettings.YearId;
-                
-                //if (!UserSettings.HasTestData)
-                //{
-                //    predicate = predicate + " && IsTestSite != true";
-                //    //sites = dbContext.Sites.Where(predicate2).ToList();
-                //}
-                //var sites = dbContext.Sites.Where(predicate)
-                //            .Include(s => s.Schools)
-                //            .ToList();
-                    
-
-                //var schools = (from t in dbContext.Schools
-                //               where t.YearId == UserSettings.YearId &&
-                //               (from s in sites select s.Id).Contains(t.SiteId)
-                //               select t).ToList();
-
-                //var teachers = (from t in dbContext.Teachers
-                //                where t.YearId == UserSettings.YearId &&
-                //                (from s in schools select s.Id).Contains(t.SchoolId)
-                //                select t).Include(ts => ts.TeacherStatus).ToList();
-
-                //var children = (from t in dbContext.Children
-                //                where t.YearId == UserSettings.YearId &&
-                //                (from s in teachers select s.Id).Contains(t.TeacherId)
-                //                select t).Include(ts => ts.ChildStatus).ToList();
-                //foreach (var site in sites)
-                //{
-                //    site.Schools.Count();                    
-                //}
-                
-                //siteCount = sites.Count();
-                //schoolCount = schools.Count();
-                //teacherCount = teachers.Count();
-                //childCount = children.Count();
-
-                // count of the children
-                //ChildrenNew = children.Count(c => (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.New);
-                //ChildrenInprogress = children.Count(c => (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.InProgress);
-                //ChildrenCompleted = children.Count(c => (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.Locked || (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.Complete);
-
-                // count of the teachaers
-                //TeacherNew = teachers.Count(c => (Enumerations.TeacherStatus)c.TeacherStatusId == Enumerations.TeacherStatus.New);
-                //TeacherInprogress = teachers.Count(c => (Enumerations.TeacherStatus)c.TeacherStatusId == Enumerations.TeacherStatus.InProgress);
-                //TeacherCompleted = teachers.Count(c => (Enumerations.TeacherStatus)c.TeacherStatusId == Enumerations.TeacherStatus.Locked || (Enumerations.TeacherStatus)c.TeacherStatusId == Enumerations.TeacherStatus.Complete);
-
-                //var statusnew = dbContext.ChildStatuses.Where(p => p.English == "New").FirstOrDefault();
-                //var statusinprogress = dbContext.ChildStatuses.Where(p => p.English == "In Progress").FirstOrDefault();
-                //var statuscompleted = dbContext.ChildStatuses.Where(p => p.English == "Complete").FirstOrDefault();
-
-                //var predicatenew = predicate + "&& ChildStatusId == " + statusnew.Id;
-                //ChildrenNew = dbContext.Children.Where(predicatenew).Count();
-
-                //var predicateinprogess = predicate + "&& ChildStatusId == " + statusinprogress.Id;
-                //ChildrenInprogress = dbContext.Children.Where(predicateinprogess).Count();
-
-                //var predicatecomplete = predicate + "&& ChildStatusId == " + statuscompleted.Id;
-                //ChildrenCompleted = dbContext.Children.Where(predicatecomplete).Count();
-
-                //var statusnew1 = dbContext.TeacherStatuses.Where(p => p.English == "New").FirstOrDefault();
-                //var statusinprogress1 = dbContext.TeacherStatuses.Where(p => p.English == "In Progress").FirstOrDefault();
-                //var statuscompleted1 = dbContext.TeacherStatuses.Where(p => p.English == "Complete").FirstOrDefault();
-
-                //var predicatenew1 = predicate + "&& TeacherStatusId == " + statusnew1.Id;
-                //TeacherNew = dbContext.Teachers.Where(predicatenew1).Count();
-
-                //var predicateinprogess1 = predicate + "&& TeacherStatusId == " + statusinprogress1.Id;
-                //TeacherInprogress = dbContext.Teachers.Where(predicateinprogess1).Count();
-
-                //var predicatecomplete1 = predicate + "&& TeacherStatusId == " + statuscompleted1.Id;
-                //TeacherCompleted = dbContext.Teachers.Where(predicatecomplete1).Count();
-
-                hasTestData = UserSettings.HasTestData;
-
-            }
-            else if (UserSettings.IsTeacher)
-            {
-                try
-                {
-                    var teacher = dbContext.Teachers.Where(t => t.UserId == UserSettings.UserID && t.YearId == UserSettings.YearId)
-                    .Include(c => c.Children)
-                    .ThenInclude(cs => cs.ChildStatus)
-                    .Include(p => p.QuestionnairesDataTeacherProfiles)
-                    .FirstOrDefault();
-
-                    // count of the children
-                    childCount = teacher.Children.Count();
-                    ChildrenNew = teacher.Children.Count(c => (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.New);
-                    ChildrenInprogress = teacher.Children.Count(c => (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.InProgress);
-
-                    // completed or locked
-                    ChildrenCompleted = teacher.Children.Count(c => (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.Locked || (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.Complete);
-
-                    ProfileComplete = teacher.QuestionnairesDataTeacherProfiles.Single().IsComplete;
-
-                    //var predicate = "TeacherId == " + teacher.Id + "&& yearid ==" + UserSettings.YearId;
-
-                    //var statusnew = dbContext.ChildStatuses.Where(p => p.English == "New").FirstOrDefault();
-                    //var statusinprogress = dbContext.ChildStatuses.Where(p => p.English == "In Progress").FirstOrDefault();
-                    //var statuscompleted = dbContext.ChildStatuses.Where(p => p.English == "Complete").FirstOrDefault();
-
-                    //var predicatenew = predicate2 + "&& ChildStatusId == " + statusnew.Id;
-                    //ChildrenNew = dbContext.Children.Where(predicatenew).Count();
-
-                    //var predicateinprogess = predicate2 + "&& ChildStatusId == " + statusinprogress.Id;
-                    //ChildrenInprogress = dbContext.Children.Where(predicateinprogess).Count();
-
-                    //var predicatecomplete = predicate2 + "&& ChildStatusId == " + statuscompleted.Id;
-                    //ChildrenCompleted = dbContext.Children.Where(predicateinprogess).Count();
-
-                    // return whether or not they have completed the profile
-                    //ProfileComplete = dbContext.QuestionnairesDataTeacherProfiles.Where(predicate).Select(t => t.IsComplete).Single();                }
-                }
-                catch (Exception ex)
-                {
-                    //toastService.ShowError(string.Format("{0}", ex.Message), "No Teacher Data");
-
-                    sharedService.WriteLogs(string.Format("{0}", ex.Message), false);
-                    children = 0;
-                }
-
-                url = "/TeacherProfile/Index/" + UserSettings.TeacherId;
+                NavigationManager.NavigateTo("./login");
+                return;
             }
             else
             {
-                // coordinator
+                if (UserSettings.IsAdmin)
+                {
+                    MiniProfiler.Current?.CustomTiming("debug", "Dashboard admin branch reached", "marker");
+                    await LoadAdminDashboardAsync();
+                    Log.Information("Dashboard admin load completed. Sites={Sites}, ChildrenNew={ChildrenNew}", siteCount, ChildrenNew);
+                    //await InvokeAsync(StateHasChanged);
+
+                    hasTestData = UserSettings.HasTestData;           
+                }
+                else if (UserSettings.IsTeacher)
+                {
+                    using (MiniProfiler.Current.Step("Dashboard(Teacher): Load teacher + children + profile"))
+                    { 
+                    try
+                    {
+                        /*
+                         * var teacher = dbContext.Teachers.Where(t => t.UserId == UserSettings.UserID && t.YearId == UserSettings.YearId)
+                        .Include(c => c.Children)
+                        .ThenInclude(cs => cs.ChildStatus)
+                        .Include(p => p.QuestionnairesDataTeacherProfiles)
+                        .FirstOrDefault();
+                        */
+
+                        // var teacher = await dbContext.Teachers
+                        //             .AsNoTracking()
+                        //             .Where(t => t.UserId == UserSettings.UserID && t.YearId == UserSettings.YearId)
+                        //             .Include(c => c.Children)
+                        //                 .ThenInclude(cs => cs.ChildStatus)
+                        //             .Include(p => p.QuestionnairesDataTeacherProfiles)
+                        //             .FirstOrDefaultAsync();
+
+                        // if (teacher == null) return;
+
+                        // // count of the children
+                        // childCount = teacher.Children.Count();
+                        // ChildrenNew = teacher.Children.Count(c => (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.New);
+                        // ChildrenInprogress = teacher.Children.Count(c => (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.InProgress);
+
+                        // // completed or locked
+                        // ChildrenCompleted = teacher.Children.Count(c => (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.Locked || (Enumerations.ChildStatus)c.ChildStatusId == Enumerations.ChildStatus.Complete);
+
+                        // ProfileComplete = teacher.QuestionnairesDataTeacherProfiles.Single().IsComplete;
+
+                        //var predicate = "TeacherId == " + teacher.Id + "&& yearid ==" + UserSettings.YearId;
+
+                        //var statusnew = dbContext.ChildStatuses.Where(p => p.English == "New").FirstOrDefault();
+                        //var statusinprogress = dbContext.ChildStatuses.Where(p => p.English == "In Progress").FirstOrDefault();
+                        //var statuscompleted = dbContext.ChildStatuses.Where(p => p.English == "Complete").FirstOrDefault();
+
+                        //var predicatenew = predicate2 + "&& ChildStatusId == " + statusnew.Id;
+                        //ChildrenNew = dbContext.Children.Where(predicatenew).Count();
+
+                        //var predicateinprogess = predicate2 + "&& ChildStatusId == " + statusinprogress.Id;
+                        //ChildrenInprogress = dbContext.Children.Where(predicateinprogess).Count();
+
+                        //var predicatecomplete = predicate2 + "&& ChildStatusId == " + statuscompleted.Id;
+                        //ChildrenCompleted = dbContext.Children.Where(predicateinprogess).Count();
+
+                        // return whether or not they have completed the profile
+                        //ProfileComplete = dbContext.QuestionnairesDataTeacherProfiles.Where(predicate).Select(t => t.IsComplete).Single();                }
+
+                            var teacherData = await dbContext.Teachers
+                                .AsNoTracking()
+                                .Where(t => t.UserId == UserSettings.UserID && t.YearId == UserSettings.YearId)
+                                .Select(t => new
+                                {
+                                    TeacherId = t.Id,
+
+                                    ChildCount = t.Children.Count(),
+
+                                    ChildrenNew = t.Children.Count(c =>
+                                        c.ChildStatusId == (int)EDI.Web.Data.Enumerations.ChildStatus.New),
+
+                                    ChildrenInprogress = t.Children.Count(c =>
+                                        c.ChildStatusId == (int)EDI.Web.Data.Enumerations.ChildStatus.InProgress),
+
+                                    ChildrenCompleted = t.Children.Count(c =>
+                                        c.ChildStatusId == (int)EDI.Web.Data.Enumerations.ChildStatus.Locked
+                                        || c.ChildStatusId == (int)EDI.Web.Data.Enumerations.ChildStatus.Complete),
+
+                                    // If there can be multiple profile rows, pick the latest (or first).
+                                    // If there should only ever be one row, this still avoids .Single() exceptions.
+                                    ProfileComplete = t.QuestionnairesDataTeacherProfiles
+                                        .OrderByDescending(p => p.Id) // use CreatedDate if you have it
+                                        .Select(p => (bool?)p.IsComplete)
+                                        .FirstOrDefault() ?? false
+                                })
+                                .FirstOrDefaultAsync();
+
+                            if (teacherData == null)
+                            {
+                                // optionally toast or log
+                                return;
+                            }
+
+                            // assign dashboard values
+                            childCount = teacherData.ChildCount;
+                            ChildrenNew = teacherData.ChildrenNew;
+                            ChildrenInprogress = teacherData.ChildrenInprogress;
+                            ChildrenCompleted = teacherData.ChildrenCompleted;
+                            ProfileComplete = teacherData.ProfileComplete;
+
+                            // if you need TeacherId for URL
+                            url = "/TeacherProfile/Index/" + teacherData.TeacherId;
+
+                            // OPTIONAL: keep UserSettings.TeacherId up to date if needed
+                            // UserSettings.TeacherId = teacherData.TeacherId;
+
+                    }
+                    catch (Exception ex)
+                    {
+                        //toastService.ShowError(string.Format("{0}", ex.Message), "No Teacher Data");
+
+                        sharedService.WriteLogs(string.Format("{0}", ex.Message), false);
+                        children = 0;
+                    }
+                    }
+
+                    url = "/TeacherProfile/Index/" + UserSettings.TeacherId;
+                }
+                else
+                {
+                    // coordinator
+                }
+
             }
         }
     }
+
+
+    private static int ReadInt(SqlDataReader reader, string column)
+    {
+        var ordinal = reader.GetOrdinal(column);
+        if (reader.IsDBNull(ordinal)) return 0;
+        return Convert.ToInt32(reader.GetValue(ordinal));
+    }
+
+    private async Task LoadAdminDashboardAsync()
+    {
+        using (MiniProfiler.Current.Step("Dashboard(Admin): Load [Reports].[DashboardData]"))
+        {
+            await using var conn = new SqlConnection(Configuration.GetConnectionString("ServiceConnection"));
+            await conn.OpenAsync();
+
+            await using var cmd = new SqlCommand("[Reports].[DashboardData]", conn)
+                {
+                    CommandType = CommandType.StoredProcedure,
+                        CommandTimeout = 30 // set to what you consider acceptable
+                };
+
+            // Prefer Add with explicit type for stored procs; AddWithValue can pick odd types
+            cmd.Parameters.Add("@IncludeTestData", SqlDbType.Bit).Value = UserSettings.HasTestData;
+
+            // Record as a SQL timing entry
+            using (MiniProfiler.Current.CustomTiming("sql", "[Reports].[DashboardData]", "ExecuteReader"))
+            {
+                await using var reader = await cmd.ExecuteReaderAsync(CommandBehavior.SingleRow);
+
+                if (await reader.ReadAsync())
+                {
+                    siteCount = ReadInt(reader, "Sites");
+                    schoolCount = ReadInt(reader, "Schools");
+                    teacherCount = ReadInt(reader, "Teachers");
+                    childCount = ReadInt(reader, "Children");
+
+                    ChildrenNew = ReadInt(reader, "ChildrenNew");
+                    ChildrenInprogress = ReadInt(reader, "ChildrenIP");
+                    ChildrenCompleted = ReadInt(reader, "ChildrenComplete");
+
+                    TeacherNew = ReadInt(reader, "TeachersNew");
+                    TeacherInprogress = ReadInt(reader, "TeachersIP");
+                    TeacherCompleted = ReadInt(reader, "TeachersComplete");
+                }
+            }
+        }
+    }
+
 
     private string Translate(string word)
     {
         return sharedService.GetTranslate(word);
     }
 
-    private async void OnTestChange(Syncfusion.Blazor.Buttons.ChangeEventArgs<bool> e)
+    private async Task OnTestChange(Syncfusion.Blazor.Buttons.ChangeEventArgs<bool> e)
     {
         if (e.Checked)
         {
@@ -418,8 +416,19 @@
 
         await sharedService.SaveUserSessions("HasTestData", UserSettings.HasTestData.ToString(), UserSettings.UserID);
 
-        var url = NavigationManager.Uri;
-        NavigationManager.NavigateTo(url, true);
+        //var url = NavigationManager.Uri;
+        //NavigationManager.NavigateTo(url, true);
+
+        if (UserSettings.IsAdmin)
+        {
+            await LoadAdminDashboardAsync();
+            StateHasChanged();
+        }
+        else
+        {
+            NavigationManager.NavigateTo(NavigationManager.Uri, forceLoad: true);
+        }
+
     }
 
 }

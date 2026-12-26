@@ -8,6 +8,9 @@
 @inject ServiceContext dbContext;
 @inject IToastService toastService;
 @inject ISharedService sharedService;
+@inject IJSRuntime JS
+
+
 @using System.Linq.Dynamic.Core
 @using Serilog;
 
@@ -24,48 +27,49 @@
 
 @if (isAuthenticated)
 {
-    <AppHeader OnToggleClick="@OnToggleClick" />
+    //OnToggleClick = "@OnToggleClick"
+    <AppHeader />
     <div class="app-body">
-        @if (UserSettings.IsAdmin)
+        @if (UserSettings.IsAdmin || UserSettings.IsTeacher)
         {
-            <SidebarNav @ref="SidebarObject" />
-        }
-        else if (UserSettings.IsTeacher)
-        {
-            <TeacherSidebarNav @ref="TeacherSidebarObject" />
+            <Sidebar2026 />
         }
         else
         {
             <CoordinatorSidebarNav @ref="CoordinatorSidebarObject" />
         }
+
         <div class="main">
             <div class="container-fluid">
-                <!-- *PAGE* -->
                 @Body
-                <!-- /*PAGE* -->
             </div>
         </div>
-        @*<AsideMenu />*@
     </div>
     <footer class="app-footer">
         <span class="ml-auto">© <a href="http://www.offordcentre.com/readiness/index.html">Offord Centre for Child Studies</a> | McMaster University & Hamilton Health Sciences, Hamilton ON, Canada | Tel. (905)525-9140 27051</span>
     </footer>
 }
 else
-{
-    @*<div class="login-bg"></div>*@
-    <div class="container-fluid">
-        <!-- *PAGE* -->
-        @Body
-        <!-- /*PAGE* -->
+{    
+    <div class="container-fluid">       
+        @Body    
     </div>
 }
 
-@code{
+@code {
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await JS.InvokeVoidAsync("eval",
+                "document.documentElement.style.setProperty('--header-height', document.querySelector('.app-header')?.offsetHeight + 'px')");
+        }
+    }
+
     private bool isAuthenticated { get; set; }
 
-    public SidebarNav SidebarObject { get; set; }
-    public TeacherSidebarNav TeacherSidebarObject { get; set; }
+    //public SidebarNav SidebarObject { get; set; }
+    //public TeacherSidebarNav TeacherSidebarObject { get; set; }
     public CoordinatorSidebarNav CoordinatorSidebarObject { get; set; }
 
     protected override async Task OnInitializedAsync()
@@ -77,26 +81,5 @@ else
 
         if (isAuthenticated && UserSettings.UserID is null)
             sharedService.InitializeUserSettings(user.Identity.Name);
-    }
-
-    private void OnToggleClick()
-    {
-        if (UserSettings.IsAdmin)
-        {
-            //this.SidebarObject.Sidebar.Toggle();
-            this.SidebarObject.SidebarToggle = !SidebarObject.SidebarToggle;
-        }
-        else if (UserSettings.IsTeacher)
-        {
-            //this.TeacherSidebarObject.Sidebar.Toggle();
-
-            //TODO 2023-04-06 - fix sidebar toggle
-            TeacherSidebarObject.SidebarToggle = !TeacherSidebarObject.SidebarToggle;            
-        }
-        else if (UserSettings.IsCoordinator)
-        {
-            //this.CoordinatorSidebarObject.Sidebar.Toggle();
-            this.CoordinatorSidebarObject.SidebarToggle = !CoordinatorSidebarObject.SidebarToggle;
-        }        
-    }    
+    } 
 }

@@ -1,8 +1,9 @@
 ﻿@page "/Faq/Admin"
 @using EDI.Web.Shared.Modals;
+@using EDI.Web.Models;
 @using Microsoft.AspNetCore.Http;
 @using Microsoft.AspNetCore.Components.Authorization;
-@using System.Linq.Dynamic.Core;
+@using Microsoft.EntityFrameworkCore;
 @using Syncfusion.Blazor.Navigations;
 @inject AuthenticationStateProvider AuthenticationStateProvider;
 @inject IToastService toastService;
@@ -20,7 +21,7 @@
         <div class="card" style="box-shadow: 0 8px 32px rgba(77,101,117,0.35);border-radius: 12px;border-color: transparent;margin-top: 95px;margin-left:30px;">
             <div class="card-header">
                 <div class="row cardHeader">
-                    <strong>@Translate("Frequently Asked Questions")</strong>
+                    <strong>@HeaderText</strong>
                     <AuthorizeView Roles="Administrator">
                         <Authorized>
                             <div class="float-right" style="margin-left:20px;">
@@ -34,8 +35,11 @@
                 <div class="container-fluid">
                     <AuthorizeView Roles="Administrator, Teacher, Coordinator">
                         <Authorized>
-
-                            @if (faqs != null)
+                            @if (faqs == null)
+                            {
+                                <p><em>Loading...</em></p>
+                            }
+                            else
                             {
                             <SfAccordion ExpandMode="ExpandMode.Single">
                                 <AccordionItems>
@@ -50,8 +54,8 @@
                                             <br />
                                             <AuthorizeView Roles="Administrator">
                                                 <Authorized Context="EditDelete">
-                                                    <button class="btn btn-info" data-toggle="tooltip" data-placement="bottom" title="Edit" @onclick="(e => Edit(faq.Id))"><i class="fa fa-pencil-alt fa-1x whiteiconcolor"></i> Edit</button>
-                                                    <button class="btn btn-danger" data-toggle="tooltip" data-placement="bottom" title="Delete" @onclick="(e => Delete(faq.Id))"><i class="fa fa-trash-alt fa-1x whiteiconcolor"></i> Delete</button>                                                    
+                                                    <button class="btn btn-info" data-toggle="tooltip" data-placement="bottom" title="Edit" @onclick="(() => Edit(faq.Id))"><i class="fa fa-pencil-alt fa-1x whiteiconcolor"></i> Edit</button>
+                                                    <button class="btn btn-danger" data-toggle="tooltip" data-placement="bottom" title="Delete" @onclick="(() => Delete(faq.Id))"><i class="fa fa-trash-alt fa-1x whiteiconcolor"></i> Delete</button>                                                    
                                                 </Authorized>
                                             </AuthorizeView>
                                         </ContentTemplate>
@@ -75,65 +79,155 @@
     //    [CascadingParameter] BlazoredModalInstance BlazoredModal { get; set; }
     [CascadingParameter] public IModalService ModalService { get; set; }
     private string Message { get; set; }
-    private string ErrorMessage { get; set; }
-    private List<Faq> allfaqs { get; set; }
+    private string ErrorMessage { get; set; }    
+    private int faqid { get; set; }
+    private string HeaderText;
 
-    IEnumerable<FaqItemViewModel> faqs;
+    //IEnumerable<FaqItemViewModel> faqs;
+    private List<FaqItemViewModel> faqs;
+
+
 
     protected override async Task OnInitializedAsync()
     {
+        HeaderText = sharedService.GetTranslate("Frequently Asked Questions");
+
         if (!UserSettings.IsAuthenticated)
         {
             NavigationManager.NavigateTo("./login");
+            return;
+        }
+
+        var yearId = UserSettings.YearId;
+
+        // Base query (read-only)
+        IQueryable<EDI.ApplicationCore.Entities.Faq> query = dbContext.Faqs
+            .AsNoTracking()
+            .Where(f => f.YearId == yearId);
+
+        // Role-based filters
+        if (UserSettings.IsCoordinator)
+        {
+            query = query.Where(f => f.IsCoordinatorFaq == true);
+        }
+        else if (UserSettings.IsTeacher)
+        {
+            query = query.Where(f => f.IsTeacherFaq == true);
+
+            // Province filter: property name comes from UserSettings.Province (e.g., "Ontario")
+            var provincePropertyName = (UserSettings.Province ?? string.Empty).Replace(" ", "");
+            query = ApplyProvinceFilter(query, provincePropertyName);
+        }
+        else if (UserSettings.IsAdmin)
+        {
+            // Admin sees all for the year (no extra filters)
         }
         else
         {
-            if (UserSettings.IsCoordinator)
-            {
-                allfaqs = await Task.FromResult(dbContext.Faqs.Where(p => p.IsCoordinatorFaq.HasValue && p.IsCoordinatorFaq.Value && p.YearId == UserSettings.YearId).OrderBy(p => p.Sequence).ToList());
-            }
-            else if (UserSettings.IsTeacher)
-            {
-                var predicate = "p => p.IsTeacherFaq.Value && p." + UserSettings.Province + ".Value && p.YearId == " + UserSettings.YearId;
-                allfaqs = await Task.FromResult(dbContext.Faqs.Where(predicate).OrderBy(p => p.Sequence).ToList());
-                //allfaqs = await Task.FromResult(dbContext.Faqs.Where(p => p.IsTeacherFaq.HasValue && p.IsTeacherFaq.Value).OrderBy(p => p.Sequence).ToList());
-            }
-            else if (UserSettings.IsAdmin)
-            {
-                var predicate = "p => p.YearId == " + UserSettings.YearId;
-                allfaqs = await Task.FromResult(dbContext.Faqs.Where(predicate).OrderBy(p => p.Sequence).ToList());
-            }
-
-            List<FaqItemViewModel> sivm = new List<FaqItemViewModel>();
-
-            foreach (var faq in allfaqs)
-            {
-                var afaq = new FaqItemViewModel();
-                // load the years - EF5 will change to Include
-                dbContext.Entry(faq).Reference(y => y.Year).Load();
-
-                afaq.Id = faq.Id;
-                afaq.Question = faq.Question;
-                afaq.Answer = faq.Answer;
-                afaq.IsAdministratorFaq = faq.IsAdministratorFaq;
-                afaq.IsAdministratorFaqFormatted = faq.IsAdministratorFaq.HasValue && faq.IsAdministratorFaq.Value ? "Yes" : "No";
-                afaq.IsCoordinatorFaq = faq.IsCoordinatorFaq;
-                afaq.IsCoordinatorFaqFormatted = faq.IsCoordinatorFaq.HasValue && faq.IsCoordinatorFaq.Value ? "Yes" : "No";
-                afaq.IsTeacherFaq = faq.IsTeacherFaq;
-                afaq.IsTeacherFaqFormatted = faq.IsTeacherFaq.HasValue && faq.IsTeacherFaq.Value ? "Yes" : "No";
-                afaq.Sequence = faq.Sequence;
-                afaq.YearId = faq.YearId;
-
-                //var year = dbContext.Years.Where(p => p.Id == faq.YearId).FirstOrDefault();
-                //afaq.Ediyear = year != null ? year.Ediyear : null;
-                afaq.Ediyear = faq.Year.Ediyear;
-
-                sivm.Add(afaq);
-            }
-
-            faqs = sivm;
+            faqs = new List<FaqItemViewModel>();
+            return;
         }
+
+        // One query: project to VM and include Year.Ediyear in projection (no N+1)
+        faqs = await query
+            .OrderBy(f => f.Sequence)
+            .Select(f => new FaqItemViewModel
+                {
+                    Id = f.Id,
+                    Question = f.Question,
+                    Answer = f.Answer,
+
+                    IsAdministratorFaq = f.IsAdministratorFaq,
+                    IsAdministratorFaqFormatted = (f.IsAdministratorFaq ?? false) ? "Yes" : "No",
+
+                    IsCoordinatorFaq = f.IsCoordinatorFaq,
+                    IsCoordinatorFaqFormatted = (f.IsCoordinatorFaq ?? false) ? "Yes" : "No",
+
+                    IsTeacherFaq = f.IsTeacherFaq,
+                    IsTeacherFaqFormatted = (f.IsTeacherFaq ?? false) ? "Yes" : "No",
+
+                    Sequence = f.Sequence,
+                    YearId = f.YearId,
+                    Ediyear = f.Year.Ediyear
+                })
+            .ToListAsync();
     }
+
+
+
+
+
+    /// <summary>
+    /// Filters FAQs for teacher role by province column name (nullable bool flags).
+    /// Uses EF.Property so we don't need Dynamic LINQ or a huge switch.
+    /// </summary>
+    private static IQueryable<EDI.ApplicationCore.Entities.Faq> ApplyProvinceFilter(
+        IQueryable<EDI.ApplicationCore.Entities.Faq> query,
+        string provincePropertyName)
+    {
+        if (string.IsNullOrWhiteSpace(provincePropertyName))
+            return query;
+
+        // All province flags are bool? in BaseEntityProvinceConfiguration → compare to true
+        return query.Where(f => EF.Property<bool?>(f, provincePropertyName) == true);
+    }
+
+
+
+    // protected async Task OldOnInitializedAsync()
+    // {
+    //     if (!UserSettings.IsAuthenticated)
+    //     {
+    //         NavigationManager.NavigateTo("./login");
+    //     }
+    //     else
+    //     {
+    //         if (UserSettings.IsCoordinator)
+    //         {
+    //             allfaqs = await Task.FromResult(dbContext.Faqs.Where(p => p.IsCoordinatorFaq.HasValue && p.IsCoordinatorFaq.Value && p.YearId == UserSettings.YearId).OrderBy(p => p.Sequence).ToList());
+    //         }
+    //         else if (UserSettings.IsTeacher)
+    //         {
+    //             var predicate = "p => p.IsTeacherFaq.Value && p." + UserSettings.Province + ".Value && p.YearId == " + UserSettings.YearId;
+    //             allfaqs = await Task.FromResult(dbContext.Faqs.Where(predicate).OrderBy(p => p.Sequence).ToList());
+    //             //allfaqs = await Task.FromResult(dbContext.Faqs.Where(p => p.IsTeacherFaq.HasValue && p.IsTeacherFaq.Value).OrderBy(p => p.Sequence).ToList());
+    //         }
+    //         else if (UserSettings.IsAdmin)
+    //         {
+    //             var predicate = "p => p.YearId == " + UserSettings.YearId;
+    //             allfaqs = await Task.FromResult(dbContext.Faqs.Where(predicate).OrderBy(p => p.Sequence).ToList());
+    //         }
+
+    //         List<FaqItemViewModel> sivm = new List<FaqItemViewModel>();
+
+    //         foreach (var faq in allfaqs)
+    //         {
+    //             var afaq = new FaqItemViewModel();
+    //             // load the years - EF5 will change to Include
+    //             dbContext.Entry(faq).Reference(y => y.Year).Load();
+
+    //             afaq.Id = faq.Id;
+    //             afaq.Question = faq.Question;
+    //             afaq.Answer = faq.Answer;
+    //             afaq.IsAdministratorFaq = faq.IsAdministratorFaq;
+    //             afaq.IsAdministratorFaqFormatted = faq.IsAdministratorFaq.HasValue && faq.IsAdministratorFaq.Value ? "Yes" : "No";
+    //             afaq.IsCoordinatorFaq = faq.IsCoordinatorFaq;
+    //             afaq.IsCoordinatorFaqFormatted = faq.IsCoordinatorFaq.HasValue && faq.IsCoordinatorFaq.Value ? "Yes" : "No";
+    //             afaq.IsTeacherFaq = faq.IsTeacherFaq;
+    //             afaq.IsTeacherFaqFormatted = faq.IsTeacherFaq.HasValue && faq.IsTeacherFaq.Value ? "Yes" : "No";
+    //             afaq.Sequence = faq.Sequence;
+    //             afaq.YearId = faq.YearId;
+
+    //             //var year = dbContext.Years.Where(p => p.Id == faq.YearId).FirstOrDefault();
+    //             //afaq.Ediyear = year != null ? year.Ediyear : null;
+    //             afaq.Ediyear = faq.Year.Ediyear;
+
+    //             sivm.Add(afaq);
+    //         }
+
+    //         faqs = sivm;
+    //     }
+    // }
 
     private void Add()
     {
@@ -145,39 +239,46 @@
         NavigationManager.NavigateTo("./faq/edit/" + id + "/admin");
     }
 
-    private int faqid { get; set; }
 
-    private async void Delete(int id)
+
+
+    private async Task Delete(int id)
     {
         faqid = id;
 
         var modal = ModalService.Show<ConfirmDelete>("Confirm Delete");
         var result = await modal.Result;
 
-        ConfirmDeleteModalClosed(result);
-        //*Modal.OnClose += ConfirmDeleteModalClosed;
+        await ConfirmDeleteModalClosed(result);
     }
 
-    async void ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
+
+
+    private async Task ConfirmDeleteModalClosed(Blazored.Modal.Services.ModalResult modalResult)
     {
-        if (!modalResult.Cancelled)
+        if (modalResult.Cancelled)
+            return;
+
+        try
         {
-            await faqService.DeleteFaqAsync(this.faqid);
+            await faqService.DeleteFaqAsync(faqid);
 
-            var tmp = new List<FaqItemViewModel>();
-            foreach (var item in faqs)
-            {
-                if (item.Id != faqid)
-                    tmp.Add(item);
-            }
-            this.faqs = tmp;
-            this.faqid = 0;
+            // Update UI list
+            faqs = faqs.Where(x => x.Id != faqid).ToList();
+            faqid = 0;
 
-            StateHasChanged();
+            // Add this
+            toastService.ShowSuccess("FAQ deleted successfully.");
+
+            await InvokeAsync(StateHasChanged);
         }
-
-        //*Modal.OnClose -= ConfirmDeleteModalClosed;
+        catch (Exception ex)
+        {
+            toastService.ShowError($"Delete failed: {ex.Message}");
+        }
     }
+
+
 
     private string Translate(string word)
     {

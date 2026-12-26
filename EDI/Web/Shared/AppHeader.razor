@@ -1,38 +1,29 @@
 ﻿@using Microsoft.AspNetCore.Components.Authorization
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject NavigationManager NavigationManager
-@inject UserSettings UserSettings;
-@inject ISharedService sharedService;
+@inject UserSettings UserSettings
+@inject ISharedService sharedService
 
-<header class="app-header navbar">
-    <button class="navbar-toggler mobile-sidebar-toggler d-lg-none mr-auto" type="button" @onclick="OnToggleClick">
-        <span class="navbar-toggler-icon"></span>
-    </button>
-    <a class="navbar-brand" href="#"></a>
-    <button class="navbar-toggler sidebar-toggler d-md-down-none" type="button" @onclick="OnToggleClick">
-        <span class="navbar-toggler-icon"></span>
-    </button>
-    <div class="headertitle">
-        <h2 style="font-family: Arial;font-weight: bold;background-color: #fff;color: #294980;font-size: 25px;">@Translate("Early Development Instrument")</h2>
-        <h4 style="font-family: Arial;font-weight: bold;background-color: #fff;color: #294980;font-size: 15px;">@Translate("A Population-Based Measure for Communities")</h4>
+<header class="app-header">
+    <div class="app-header-inner">
+        <!-- Left: Logo + Title -->
+        <div class="app-header-left">
+            <img src="/images/edi-logo.png" alt="EDI" class="app-logo" />
+
+            <div class="headertitle">
+                <h2>@Translate("Early Development Instrument")</h2>
+                <h4>@Translate("A Population-Based Measure for Communities")</h4>
+            </div>
+        </div>
+
+        <!-- Right: User Nav -->
+        <div class="app-header-right">
+            <UserNav />
+        </div>
     </div>
-    <ul class="nav navbar-nav ml-auto">
-        <UserNav />
-    </ul>
 </header>
 
 @code {
-    [Parameter]
-    public EventCallback OnToggleClick { get; set; }
-
-    protected override async Task OnInitializedAsync()
-    {
-        if (!UserSettings.IsAuthenticated)
-        {
-            NavigationManager.NavigateTo("./login");
-        }
-    }
-
     private string Translate(string word)
     {
         return sharedService.GetTranslate(word);

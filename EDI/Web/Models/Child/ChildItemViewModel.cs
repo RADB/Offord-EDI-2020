@@ -14,7 +14,7 @@ namespace EDI.Web.Models
         public short? Ediyear { get; set; }
         public string EdiyearString { get; set; }
         [Required(ErrorMessage = "Site is required.")]
-        public int SiteId { get; set; }
+        public int? SiteId { get; set; }
         public string SiteNumber { get; set; }
         [Required(ErrorMessage = "School is required.")]
         public int? SchoolId { get; set; }

@@ -17,7 +17,7 @@ namespace EDI.Web.Interfaces
         Task<IEnumerable<SelectListItem>> GetCoordinators();
         Task<IEnumerable<SelectListItem>> GetYears();
         Task<IEnumerable<SelectListItem>> GetGenders();
-        Task<IEnumerable<SelectListItem>> GetSchools(int siteid);
+        Task<IEnumerable<SelectListItem>> GetSchools(int? siteid);
         Task<IEnumerable<SelectListItem>> GetTeachers(int schoolid);
         
        // List<LookupSetOption> GetLookupSetOptions(int LookupSetId);

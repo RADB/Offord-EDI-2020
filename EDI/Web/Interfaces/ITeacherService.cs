@@ -21,8 +21,15 @@ namespace EDI.Web.Interfaces
 
         Task<int> GetDuplicateCount(string teachername, string email, int yearid);
         Task<int> GetDuplicateCount(string teachername, string email, int id, int yearid);
-        int GetCompletedQuestions(int id);
-        int GetRequiredQuestions(int id);
+
+        // add these
+        Task<int> GetCompletedQuestionsAsync(int teacherId);
+        Task<int> GetRequiredQuestionsAsync(int teacherId);
+
+        // If you still have these sync methods and want to keep them for now:
+        // int GetCompletedQuestions(int teacherId);
+        // int GetRequiredQuestions(int teacherId)
+
         Task UnlockTeacherAsync(int id);
     }
 }
