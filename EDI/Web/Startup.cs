@@ -50,6 +50,12 @@ using System.Net.Http;
 using System.Net.Mime;
 using System.Text;
 
+// MiniProfiler dependencies - added for 2027 data collection
+using System.Security.Claims;
+using StackExchange.Profiling;
+using StackExchange.Profiling.Storage;
+using Microsoft.Extensions.Caching.Memory;
+
 namespace EDI.Web
 {
     public class Startup
@@ -65,9 +71,21 @@ namespace EDI.Web
             // use in-memory database
             //ConfigureInMemoryDatabases(services);
 
-            // use real database
-            services.AddDbContext<ServiceContext>(c =>
-             c.UseSqlServer(Configuration.GetConnectionString("ServiceConnection")), ServiceLifetime.Transient);
+            // use real database           
+            //services.AddDbContext<ServiceContext>(c =>
+            //c.UseSqlServer(Configuration.GetConnectionString("ServiceConnection")), ServiceLifetime.Transient);
+
+            services.AddDbContext<ServiceContext>(
+                options => options.UseSqlServer(Configuration.GetConnectionString("ServiceConnection")),
+                contextLifetime: ServiceLifetime.Scoped,
+                optionsLifetime: ServiceLifetime.Singleton);
+
+
+            // DBContextFactory
+            services.AddDbContextFactory<ServiceContext>(options =>
+            {
+                options.UseSqlServer(Configuration.GetConnectionString("ServiceConnection"));
+            });
 
             // Add Identity DbContext
             services.AddDbContext<AppIdentityDbContext>(options =>
@@ -126,6 +144,82 @@ namespace EDI.Web
 
             // Added
             services.AddMemoryCache();
+
+            // miniProfiler additions 2026-03-06
+            // MiniProfiler (Blazor Server + EF Core) - restricted to Andrew only
+            services.AddMiniProfiler(options =>
+            {
+
+                var allowedEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        "andrew.renner@phri.ca",
+                        "AlgomaDSB@email.com"
+                    };
+
+                bool IsAllowed(HttpRequest request)
+                {
+                    var user = request.HttpContext.User;
+                    if (user?.Identity?.IsAuthenticated != true)
+                        return false;
+
+
+                    // Your / whoami confirms ClaimTypes.Email exists and equals your email
+                    var email = user.FindFirstValue(ClaimTypes.Email) ?? user.Identity?.Name;
+
+                    return !string.IsNullOrWhiteSpace(email) && allowedEmails.Contains(email);
+                }
+
+                // Controls who can view a single profiling result
+                options.ResultsAuthorize = request => IsAllowed(request);
+
+                // Controls who can view the list of results
+                options.ResultsListAuthorize = request => IsAllowed(request);
+
+                // (Optional but common) set route
+                options.RouteBasePath = "/mini-profiler-resources";
+
+                // Explicitly create an IMemoryCache and pass it to MemoryCacheStorage
+                var cache = new MemoryCache(new MemoryCacheOptions());
+                options.Storage = new MemoryCacheStorage(cache, TimeSpan.FromMinutes(60));
+
+                // what to profile
+                options.ShouldProfile = request =>
+                {
+                    var path = request.Path.Value ?? "";
+
+                    // Ignore common static/framework noise
+                    //if (path.StartsWith("/_blazor", StringComparison.OrdinalIgnoreCase)) return true;
+                    //if (path.StartsWith("/_content/", StringComparison.OrdinalIgnoreCase)) return false;
+                    //if (path.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) return false;
+
+                    var env = request.HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>();
+                    return env.IsDevelopment() && IsAllowed(request);
+                };
+
+                /*
+                {
+                    var path = request.Path.Value ?? "";
+
+                    // Ignore common static/framework noise
+                    if (path.StartsWith("/_blazor", StringComparison.OrdinalIgnoreCase)) return true;
+                    if (path.StartsWith("/_content/", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (path.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) return false;
+
+                    // Keep the useful stuff
+                    return true;
+                };
+                */
+            })
+                .AddEntityFramework(); // EF Core query profiling
+
 
             services.AddRazorPages();
             //services.AddRazorPages()
@@ -216,8 +310,16 @@ namespace EDI.Web
             //app.UseCookiePolicy();
             app.UseAuthentication();            
             app.UseAuthorization();
+
+            //2026-03-06 after auth but before endpoints only in dev
+            if (env.IsDevelopment())
+            {
+                app.UseMiniProfiler();
+            }
+
+
             //app.UseSession();
-                        
+
             app.UseEndpoints(endpoints =>
             {
                 endpoints.MapControllers();
